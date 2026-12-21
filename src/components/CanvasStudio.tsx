@@ -12,10 +12,14 @@ import { GlyphStore, GlyphVariant } from '../types/handwriting';
 import { DEFAULT_CHAR_GROUPS } from '../engine/defaultPool';
 import {
   extractGlyphFromCanvas,
+  LoadedPdfTemplate,
+  loadPdfTemplatePages,
+  sliceLoadedPdfTemplate,
   sliceTemplateImage,
   SliceResult,
 } from '../engine/glyphProcessor';
 import {
+  downloadTemplatePdf,
   downloadTemplatePng,
   TEMPLATE_GEOMETRY,
   TEMPLATE_PRESETS,
@@ -235,6 +239,14 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
   const [tplTitle, setTplTitle] = useState('HandWriter-inator — Mi letra (a–m)');
   const [threshold, setThreshold] = useState(195);
   const [uploadedImg, setUploadedImg] = useState<HTMLImageElement | null>(null);
+  const [uploadedPdf, setUploadedPdf] = useState<LoadedPdfTemplate | null>(null);
+  const [isLoadingPdf, setIsLoadingPdf] = useState(false);
+  const [pdfMetaSummary, setPdfMetaSummary] = useState<{
+    fileName: string;
+    numPages: number;
+    usedManifest: boolean;
+    pageSummaries: string[];
+  } | null>(null);
   const [slicePreview, setSlicePreview] = useState<SliceResult | null>(null);
   const tplFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -249,6 +261,25 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
   const tplRows = parsedRowLabels.length;
 
   useEffect(() => {
+    if (uploadedPdf) {
+      const result = sliceLoadedPdfTemplate(uploadedPdf, {
+        cols: tplCols,
+        rowLabels: parsedRowLabels,
+        combinations,
+        threshold,
+      });
+      setSlicePreview(result);
+      setPdfMetaSummary({
+        fileName: uploadedPdf.fileName,
+        numPages: uploadedPdf.numPages,
+        usedManifest: result.usedManifest,
+        pageSummaries: result.pageSummaries,
+      });
+      return;
+    }
+
+    setPdfMetaSummary(null);
+
     if (!uploadedImg) {
       setSlicePreview(null);
       return;
@@ -260,11 +291,42 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
       threshold,
     });
     setSlicePreview(result);
-  }, [uploadedImg, tplRows, tplCols, parsedRowLabels, threshold]);
+  }, [uploadedImg, uploadedPdf, tplRows, tplCols, parsedRowLabels, combinations, threshold]);
 
-  const handleUploadTemplate = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadTemplate = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
+
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+      setIsLoadingPdf(true);
+      setUploadedImg(null);
+      try {
+        const loaded = await loadPdfTemplatePages(file);
+        setUploadedPdf(loaded);
+        if (loaded.manifest) {
+          setTplCols(loaded.manifest.cols);
+          onNotify(
+            `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}, formato detectado automáticamente).`
+          );
+        } else {
+          onNotify(
+            `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}). Revisa las casillas detectadas.`
+          );
+        }
+      } catch (err) {
+        setUploadedPdf(null);
+        onNotify(
+          err instanceof Error ? `No se pudo leer el PDF: ${err.message}` : 'No se pudo leer el PDF.'
+        );
+      } finally {
+        setIsLoadingPdf(false);
+      }
+      return;
+    }
+
+    setUploadedPdf(null);
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -272,11 +334,10 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
       URL.revokeObjectURL(url);
     };
     img.onerror = () => {
-      onNotify('No se pudo cargar la imagen. Usa un archivo PNG o JPG válido.');
+      onNotify('No se pudo cargar la imagen. Usa un archivo PNG, JPG o PDF válido.');
       URL.revokeObjectURL(url);
     };
     img.src = url;
-    e.target.value = '';
   };
 
   const handleConfirmTemplateImport = async () => {
@@ -289,6 +350,8 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
       `Importadas ${slicePreview.detectedCells} variantes en ${Object.keys(slicePreview.glyphs).length} caracteres.`
     );
     setUploadedImg(null);
+    setUploadedPdf(null);
+    setPdfMetaSummary(null);
     setSlicePreview(null);
   };
 
@@ -322,7 +385,7 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
               className={subMode === 'template' ? 'active' : ''}
               onClick={() => setSubMode('template')}
             >
-              Plantilla a × b (PNG)
+              Plantilla a × b (PNG / PDF)
             </button>
           </div>
         </div>
@@ -519,8 +582,8 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
           <>
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div className="callout">
-                <strong>¿Prefieres rellenar en tu tablet (GoodNotes, Notability, Samsung Notes, etc.)?</strong>{' '}
-                Configura la cuadrícula <code>{tplRows} × {tplCols}</code>, descarga el PNG en alta resolución (A4 300 DPI), escribe en tinta negra/azul sobre las líneas cian, exporta de vuelta como PNG sin recortar y súbelo aquí. También hay plantillas listas en la carpeta <code>templates/</code> del repositorio.
+                <strong>¿Prefieres rellenar en tu tablet (Samsung Notes, GoodNotes, Notability, etc.)?</strong>{' '}
+                Configura la cuadrícula <code>{tplRows} × {tplCols}</code>, descarga el <strong>PDF</strong> (recomendado para tablets) o el PNG en alta resolución (A4 300 DPI), escribe en tinta negra/azul sobre las líneas cian, exporta manteniendo la proporción original y súbelo aquí. También puedes bajar todas las hojas juntas en <strong>Paquete → Descargar todas las plantillas (.zip)</strong>.
               </div>
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -593,6 +656,19 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                 <button
                   className="btn btn-primary"
                   onClick={() =>
+                    downloadTemplatePdf(
+                      { rows: tplRows, cols: tplCols, rowLabels: parsedRowLabels, title: tplTitle },
+                      `plantilla_${tplRows}x${tplCols}.pdf`
+                    )
+                  }
+                >
+                  <Download size={14} />
+                  Descargar plantilla PDF ({tplRows}×{tplCols})
+                </button>
+
+                <button
+                  className="btn"
+                  onClick={() =>
                     downloadTemplatePng(
                       { rows: tplRows, cols: tplCols, rowLabels: parsedRowLabels, title: tplTitle },
                       `plantilla_${tplRows}x${tplCols}.png`
@@ -600,22 +676,23 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                   }
                 >
                   <Download size={14} />
-                  Descargar plantilla PNG ({tplRows}×{tplCols})
+                  Descargar PNG ({tplRows}×{tplCols})
                 </button>
 
                 <input
                   ref={tplFileRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
                   style={{ display: 'none' }}
                   onChange={handleUploadTemplate}
                 />
                 <button
                   className="btn"
+                  disabled={isLoadingPdf}
                   onClick={() => tplFileRef.current?.click()}
                 >
                   <Upload size={14} />
-                  Subir plantilla rellena
+                  {isLoadingPdf ? 'Leyendo PDF…' : 'Subir plantilla (PNG / PDF)'}
                 </button>
               </div>
             </div>
@@ -629,6 +706,40 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                       Detectadas {slicePreview.detectedCells} de {slicePreview.totalCells} casillas
                     </span>
                   </div>
+                  {pdfMetaSummary && (
+                    <div
+                      className="callout"
+                      style={{
+                        width: '100%',
+                        order: 3,
+                        fontSize: 12.5,
+                        padding: '9px 12px',
+                      }}
+                    >
+                      <strong>
+                        PDF de {pdfMetaSummary.numPages}{' '}
+                        {pdfMetaSummary.numPages === 1 ? 'página' : 'páginas'} procesado
+                      </strong>{' '}
+                      ({pdfMetaSummary.fileName}) —{' '}
+                      {pdfMetaSummary.usedManifest
+                        ? 'formato detectado automáticamente desde los metadatos del PDF.'
+                        : pdfMetaSummary.numPages > 1
+                        ? `asignado por orden estándar con ${tplCols} columnas (puedes ajustar las columnas si usaste otro número).`
+                        : `usando las filas y ${tplCols} columnas configuradas arriba.`}
+                      {pdfMetaSummary.pageSummaries.length > 1 && (
+                        <div
+                          style={{
+                            marginTop: 5,
+                            fontSize: 11.5,
+                            color: 'var(--text-secondary)',
+                            fontFamily: '"JetBrains Mono", monospace',
+                          }}
+                        >
+                          {pdfMetaSummary.pageSummaries.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                       Umbral tinta ({threshold}):

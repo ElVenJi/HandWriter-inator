@@ -1,5 +1,11 @@
 import { GlyphStore, GlyphVariant } from '../types/handwriting';
-import { computeTemplateGrid, TEMPLATE_GEOMETRY } from './templateCanvas';
+import { pdfjsLib } from './pdfWorker';
+import {
+  computeTemplateGrid,
+  TEMPLATE_GEOMETRY,
+  TEMPLATE_PRESETS,
+  TemplatePdfManifest,
+} from './templateCanvas';
 
 export interface SliceOptions {
   rows: number;
@@ -133,10 +139,10 @@ export function extractGlyphFromCanvas(
 }
 
 /**
- * Slices a filled a×b template image into individual GlyphVariants.
+ * Slices a rendered template canvas into individual GlyphVariants.
  */
-export function sliceTemplateImage(
-  img: HTMLImageElement,
+export function sliceTemplateCanvas(
+  pageCanvas: HTMLCanvasElement,
   options: SliceOptions
 ): SliceResult {
   const {
@@ -148,16 +154,7 @@ export function sliceTemplateImage(
     minInkPixels = 24,
   } = options;
 
-  const pageCanvas = document.createElement('canvas');
-  pageCanvas.width = img.naturalWidth;
-  pageCanvas.height = img.naturalHeight;
-  const pCtx = pageCanvas.getContext('2d', { willReadFrequently: true });
-  if (!pCtx) {
-    return { glyphs: {}, detectedCells: 0, totalCells: rows * cols, previewRows: [] };
-  }
-  pCtx.drawImage(img, 0, 0);
-
-  const grid = computeTemplateGrid(rows, cols, img.naturalWidth, img.naturalHeight);
+  const grid = computeTemplateGrid(rows, cols, pageCanvas.width, pageCanvas.height);
   const inset = Math.round(grid.cellSize * insetFraction);
   const innerSize = Math.max(16, grid.cellSize - inset * 2);
 
@@ -210,5 +207,237 @@ export function sliceTemplateImage(
     detectedCells,
     totalCells: rows * cols,
     previewRows,
+  };
+}
+
+/**
+ * Slices a filled a×b template image into individual GlyphVariants.
+ */
+export function sliceTemplateImage(
+  img: HTMLImageElement,
+  options: SliceOptions
+): SliceResult {
+  const pageCanvas = document.createElement('canvas');
+  pageCanvas.width = img.naturalWidth;
+  pageCanvas.height = img.naturalHeight;
+  const pCtx = pageCanvas.getContext('2d', { willReadFrequently: true });
+  if (!pCtx) {
+    return { glyphs: {}, detectedCells: 0, totalCells: options.rows * options.cols, previewRows: [] };
+  }
+  pCtx.drawImage(img, 0, 0);
+  return sliceTemplateCanvas(pageCanvas, options);
+}
+
+export interface LoadedPdfTemplate {
+  pageCanvases: HTMLCanvasElement[];
+  numPages: number;
+  manifest: TemplatePdfManifest | null;
+  fileName: string;
+}
+
+export interface PdfSliceResult extends SliceResult {
+  pageSummaries: string[];
+  usedManifest: boolean;
+}
+
+export function parseTemplatePdfManifest(rawSubject: unknown): TemplatePdfManifest | null {
+  if (typeof rawSubject !== 'string' || !rawSubject.trim()) return null;
+  try {
+    const parsed = JSON.parse(rawSubject) as Partial<TemplatePdfManifest>;
+    if (
+      parsed &&
+      parsed.format === 'handwriter-inator-template-pdf' &&
+      typeof parsed.cols === 'number' &&
+      parsed.cols >= 1 &&
+      parsed.cols <= 20 &&
+      Array.isArray(parsed.pages) &&
+      parsed.pages.length > 0 &&
+      parsed.pages.every(
+        (p) => p && Array.isArray(p.chars) && p.chars.every((c) => typeof c === 'string')
+      )
+    ) {
+      return {
+        format: 'handwriter-inator-template-pdf',
+        version: 1,
+        cols: Math.round(parsed.cols),
+        pages: parsed.pages.map((p) => ({
+          title: typeof p.title === 'string' ? p.title : '',
+          chars: p.chars,
+        })),
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Loads a filled template PDF (1 or multiple pages) and renders each page
+ * to an offscreen canvas with a white background for reliable ink extraction.
+ */
+export async function loadPdfTemplatePages(
+  file: File,
+  targetWidth = 1750
+): Promise<LoadedPdfTemplate> {
+  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+  let manifest: TemplatePdfManifest | null = null;
+  try {
+    const meta = await pdf.getMetadata();
+    const info = meta.info as Record<string, unknown> | undefined;
+    manifest = parseTemplatePdfManifest(info?.Subject);
+  } catch {
+    manifest = null;
+  }
+
+  const pageCanvases: HTMLCanvasElement[] = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const rawScale = targetWidth / Math.max(1, baseViewport.width);
+    const maxScale = 2480 / Math.max(1, baseViewport.width);
+    const scale = Math.max(0.5, Math.min(rawScale, maxScale));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      pageCanvases.push(canvas);
+      continue;
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({
+      canvasContext: ctx,
+      viewport,
+    }).promise;
+
+    pageCanvases.push(canvas);
+  }
+
+  return {
+    pageCanvases,
+    numPages: pdf.numPages,
+    manifest,
+    fileName: file.name,
+  };
+}
+
+/**
+ * Resolves each PDF page's (cols, rowLabels) either from its embedded manifest
+ * or by matching the standard HandWriter-inator preset order.
+ */
+export function resolvePdfPageLayouts(
+  numPages: number,
+  manifest: TemplatePdfManifest | null,
+  fallbackOptions: { cols: number; rowLabels: string[]; combinations: string[] }
+): { layouts: { title: string; cols: number; chars: string[] }[]; usedManifest: boolean } {
+  if (manifest && manifest.pages.length === numPages) {
+    return {
+      layouts: manifest.pages.map((p, idx) => ({
+        title: p.title || `Página ${idx + 1}`,
+        cols: manifest.cols,
+        chars: p.chars,
+      })),
+      usedManifest: true,
+    };
+  }
+
+  if (numPages === 1) {
+    return {
+      layouts: [
+        {
+          title: 'Página 1',
+          cols: fallbackOptions.cols,
+          chars: fallbackOptions.rowLabels,
+        },
+      ],
+      usedManifest: false,
+    };
+  }
+
+  const layouts: { title: string; cols: number; chars: string[] }[] = [];
+  const comboChunkSize = 16;
+  for (let i = 0; i < numPages; i++) {
+    if (i < TEMPLATE_PRESETS.length) {
+      const preset = TEMPLATE_PRESETS[i];
+      layouts.push({
+        title: preset.title,
+        cols: fallbackOptions.cols,
+        chars: preset.chars,
+      });
+    } else {
+      const comboPageIdx = i - TEMPLATE_PRESETS.length;
+      const start = comboPageIdx * comboChunkSize;
+      const chunk = fallbackOptions.combinations.slice(start, start + comboChunkSize);
+      layouts.push({
+        title: `Combinaciones (parte ${comboPageIdx + 1})`,
+        cols: fallbackOptions.cols,
+        chars: chunk,
+      });
+    }
+  }
+  return { layouts, usedManifest: false };
+}
+
+export function sliceLoadedPdfTemplate(
+  loaded: LoadedPdfTemplate,
+  fallbackOptions: {
+    cols: number;
+    rowLabels: string[];
+    combinations: string[];
+    threshold: number;
+  }
+): PdfSliceResult {
+  const { layouts, usedManifest } = resolvePdfPageLayouts(
+    loaded.numPages,
+    loaded.manifest,
+    fallbackOptions
+  );
+
+  const mergedGlyphs: GlyphStore = {};
+  const previewRows: { label: string; variants: GlyphVariant[] }[] = [];
+  const pageSummaries: string[] = [];
+  let detectedCells = 0;
+  let totalCells = 0;
+
+  for (let i = 0; i < loaded.pageCanvases.length; i++) {
+    const layout = layouts[i];
+    if (!layout || layout.chars.length === 0) {
+      pageSummaries.push(`Pág. ${i + 1}: sin mapeo de caracteres`);
+      continue;
+    }
+
+    const res = sliceTemplateCanvas(loaded.pageCanvases[i], {
+      rows: layout.chars.length,
+      cols: layout.cols,
+      rowLabels: layout.chars,
+      threshold: fallbackOptions.threshold,
+    });
+
+    for (const [k, list] of Object.entries(res.glyphs)) {
+      mergedGlyphs[k] = [...(mergedGlyphs[k] ?? []), ...list];
+    }
+    previewRows.push(...res.previewRows);
+    detectedCells += res.detectedCells;
+    totalCells += res.totalCells;
+    pageSummaries.push(
+      `Pág. ${i + 1} (${layout.title}): ${res.detectedCells}/${res.totalCells}`
+    );
+  }
+
+  return {
+    glyphs: mergedGlyphs,
+    detectedCells,
+    totalCells,
+    previewRows,
+    pageSummaries,
+    usedManifest,
   };
 }

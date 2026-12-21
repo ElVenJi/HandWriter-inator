@@ -1,12 +1,6 @@
 import JSZip from 'jszip';
 import mammoth from 'mammoth';
-import * as pdfjsLib from 'pdfjs-dist';
-
-// Configure PDF.js worker via Vite URL resolution for both dev & static builds
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url
-).toString();
+import { pdfjsLib } from './pdfWorker';
 
 export function stripMarkdownLight(md: string): string {
   return md

@@ -165,7 +165,7 @@ export const PackManagerView: React.FC<PackManagerViewProps> = ({
                 Descargar todas las plantillas (.zip)
               </div>
               <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                Genera en un solo archivo <strong>.zip</strong> las {totalZipSheets} hojas A4 (300 DPI) con los {totalPresetChars} caracteres soportados (minúsculas, mayúsculas, números, acentos, puntuación y símbolos{includeCombosInZip && combinations.length > 0 ? ` + ${combinations.length} combinaciones` : ''}) e instrucciones incluidas.
+                Genera en un solo archivo <strong>.zip</strong> las {totalZipSheets} hojas A4 (300 DPI) en <strong>PNG + 1 PDF multipágina completo</strong> (ideal para Samsung Notes y tablets) con los {totalPresetChars} caracteres soportados (minúsculas, mayúsculas, números, acentos, puntuación y símbolos{includeCombosInZip && combinations.length > 0 ? ` + ${combinations.length} combinaciones` : ''}) e instrucciones incluidas.
               </p>
             </div>
           </div>

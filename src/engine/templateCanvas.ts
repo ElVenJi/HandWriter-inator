@@ -1,10 +1,18 @@
 import JSZip from 'jszip';
+import { jsPDF } from 'jspdf';
 
 export interface TemplateLayoutConfig {
   rows: number;
   cols: number;
   rowLabels: string[];
   title?: string;
+}
+
+export interface TemplatePdfManifest {
+  format: 'handwriter-inator-template-pdf';
+  version: 1;
+  cols: number;
+  pages: { title: string; chars: string[] }[];
 }
 
 export interface TemplatePreset {
@@ -308,6 +316,31 @@ export function downloadTemplatePng(config: TemplateLayoutConfig, filename?: str
   }, 'image/png');
 }
 
+export function downloadTemplatePdf(config: TemplateLayoutConfig, filename?: string): void {
+  const canvas = renderTemplateToCanvas(config);
+  const title = config.title || `HandWriter-inator — Plantilla ${config.rows}×${config.cols}`;
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+  const manifest: TemplatePdfManifest = {
+    format: 'handwriter-inator-template-pdf',
+    version: 1,
+    cols: config.cols,
+    pages: [{ title, chars: config.rowLabels }],
+  };
+  pdf.setProperties({
+    title,
+    subject: JSON.stringify(manifest),
+  });
+  const pdfW = pdf.internal.pageSize.getWidth();
+  const pdfH = pdf.internal.pageSize.getHeight();
+  const pngData = canvas.toDataURL('image/png');
+  pdf.addImage(pngData, 'PNG', 0, 0, pdfW, pdfH, undefined, 'FAST');
+  pdf.save(filename || `plantilla_${config.rows}x${config.cols}.pdf`);
+}
+
 export interface ZipProgressInfo {
   current: number;
   total: number;
@@ -316,7 +349,8 @@ export interface ZipProgressInfo {
 
 /**
  * Generates all character template sheets (+ optional combinations sheet)
- * with the requested column count and downloads them as a single .zip archive.
+ * with the requested column count and downloads them as a single .zip archive
+ * containing both individual PNGs and one combined multi-page PDF.
  */
 export async function downloadAllTemplatesZip(
   cols: number,
@@ -350,22 +384,42 @@ export async function downloadAllTemplatesZip(
     }
   }
 
+  const pdfFilename = `HandWriter-inator-plantillas-${safeCols}cols.pdf`;
   const instructionsLines = [
-    'HANDWRITER-INATOR — PLANTILLAS COMPLETAS',
+    'HANDWRITER-INATOR — PLANTILLAS COMPLETAS (PNG + PDF)',
     `Columnas / variantes por carácter: ${safeCols}`,
     `Total de hojas: ${sheets.length}`,
     '',
-    'CONTENIDO DE CADA ARCHIVO:',
+    'ARCHIVOS INCLUIDOS:',
+    `- ${pdfFilename}: PDF multipágina listo para abrir y rellenar en Samsung Notes, GoodNotes, Notability, etc.`,
     ...sheets.map((s) => `- ${s.filename}: ${s.chars.join(' ')}`),
     '',
     'CÓMO RELLENARLAS:',
-    '1. Importa cada PNG en tu app de tablet (GoodNotes, Notability, Samsung Notes, Procreate, etc.) sin recortar.',
+    `1. Abre ${pdfFilename} (recomendado para tablets Samsung / iPad) o importa cada PNG sin recortar.`,
     '2. Escribe en tinta oscura (negro o azul oscuro) apoyando cada carácter sobre la línea cian continua.',
     '3. Varía ligeramente cada casilla #1..#' + safeCols + ' para que el texto final se vea natural.',
-    '4. Exporta de vuelta como PNG manteniendo la proporción original (no borres las líneas cian).',
-    '5. Sube cada hoja en la pestaña "Canvas a×b" → "Plantilla a × b (PNG)", usando el preset correspondiente.',
+    '4. Exporta el PDF (o las imágenes PNG) manteniendo la proporción original y sin borrar las líneas cian.',
+    '5. Sube el PDF completo o cada PNG en la pestaña "Canvas a×b" → "Plantilla a × b" → "Subir plantilla (PNG / PDF)".',
   ];
   zip.file('INSTRUCCIONES.txt', instructionsLines.join('\n'));
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+  const manifest: TemplatePdfManifest = {
+    format: 'handwriter-inator-template-pdf',
+    version: 1,
+    cols: safeCols,
+    pages: sheets.map((s) => ({ title: s.title, chars: s.chars })),
+  };
+  pdf.setProperties({
+    title: `HandWriter-inator — Plantillas (${safeCols} variantes)`,
+    subject: JSON.stringify(manifest),
+  });
+  const pdfW = pdf.internal.pageSize.getWidth();
+  const pdfH = pdf.internal.pageSize.getHeight();
 
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
@@ -378,9 +432,16 @@ export async function downloadAllTemplatesZip(
     });
     const blob = await canvasToBlob(canvas, 'image/png');
     zip.file(sheet.filename, blob);
+
+    if (i > 0) pdf.addPage('a4', 'portrait');
+    const pngData = canvas.toDataURL('image/png');
+    pdf.addImage(pngData, 'PNG', 0, 0, pdfW, pdfH, undefined, 'FAST');
+
     // Yield briefly to keep UI responsive during high-res generation
     await new Promise((r) => window.setTimeout(r, 0));
   }
+
+  zip.file(pdfFilename, pdf.output('blob'));
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(zipBlob);
