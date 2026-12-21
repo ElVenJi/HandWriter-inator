@@ -1,0 +1,28 @@
+{
+  "name": "handwriter-inator",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Transcribe texto, docs, markdown y PDF a páginas escritas a mano en tablet con aleatoriedad orgánica y combinaciones personalizadas.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "templates": "python3 scripts/generate_template.py"
+  },
+  "dependencies": {
+    "jspdf": "^2.5.2",
+    "lucide-react": "^0.468.0",
+    "mammoth": "^1.8.0",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}
