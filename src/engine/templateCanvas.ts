@@ -1,9 +1,81 @@
+import JSZip from 'jszip';
+
 export interface TemplateLayoutConfig {
   rows: number;
   cols: number;
   rowLabels: string[];
   title?: string;
 }
+
+export interface TemplatePreset {
+  id: string;
+  fileStem: string;
+  buttonLabel: string;
+  title: string;
+  chars: string[];
+}
+
+/**
+ * Full preset catalog covering every character supported by HandWriter-inator.
+ */
+export const TEMPLATE_PRESETS: TemplatePreset[] = [
+  {
+    id: 'lower-am',
+    fileStem: '01_minusculas_a-m',
+    buttonLabel: 'a–m',
+    title: '01 Minúsculas (a–m)',
+    chars: 'abcdefghijklm'.split(''),
+  },
+  {
+    id: 'lower-nz',
+    fileStem: '02_minusculas_n-z',
+    buttonLabel: 'n–z + ñ',
+    title: '02 Minúsculas (n–z + ñ)',
+    chars: 'nñopqrstuvwxyz'.split(''),
+  },
+  {
+    id: 'upper-am',
+    fileStem: '03_mayusculas_A-M',
+    buttonLabel: 'A–M',
+    title: '03 Mayúsculas (A–M)',
+    chars: 'ABCDEFGHIJKLM'.split(''),
+  },
+  {
+    id: 'upper-nz',
+    fileStem: '04_mayusculas_N-Z',
+    buttonLabel: 'N–Z + Ñ',
+    title: '04 Mayúsculas (N–Z + Ñ)',
+    chars: 'NÑOPQRSTUVWXYZ'.split(''),
+  },
+  {
+    id: 'digits',
+    fileStem: '05_numeros',
+    buttonLabel: 'Números (0–9)',
+    title: '05 Números (0–9)',
+    chars: '0123456789'.split(''),
+  },
+  {
+    id: 'accents',
+    fileStem: '06_acentos',
+    buttonLabel: 'Acentos',
+    title: '06 Acentos y diéresis',
+    chars: 'áéíóúüÁÉÍÓÚÜ'.split(''),
+  },
+  {
+    id: 'punctuation',
+    fileStem: '07_puntuacion',
+    buttonLabel: 'Puntuación (. , ; : - _)',
+    title: '07 Puntuación y guiones',
+    chars: ['.', ',', ';', ':', '!', '?', '¡', '¿', '-', '–', '—', '_'],
+  },
+  {
+    id: 'symbols',
+    fileStem: '08_simbolos',
+    buttonLabel: 'Símbolos ([ " # $ % @ …)',
+    title: '08 Símbolos y operadores',
+    chars: ['(', ')', '[', ']', '{', '}', '"', "'", '/', '@', '#', '$', '%', '&', '*', '+', '=', '<', '>'],
+  },
+];
 
 /**
  * Shared proportional layout constants between the browser template generator,
@@ -131,12 +203,13 @@ export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvas
 
   // Column numbers header
   ctx.fillStyle = '#64748B';
-  ctx.font = 'bold 28px "JetBrains Mono", monospace';
+  const colFontSize = Math.max(18, Math.min(28, Math.round(grid.cellSize * 0.2)));
+  ctx.font = `bold ${colFontSize}px "JetBrains Mono", monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   for (let c = 0; c < cols; c++) {
     const cx = grid.gridX + c * grid.cellSize + grid.cellSize / 2;
-    ctx.fillText(`#${c + 1}`, cx, grid.gridY - 18);
+    ctx.fillText(`#${c + 1}`, cx, grid.gridY - 14);
   }
 
   // Rows: label cell + drawing cells
@@ -155,7 +228,7 @@ export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvas
 
     // Row label text
     ctx.fillStyle = '#0F172A';
-    const fontSize = Math.min(82, Math.max(36, Math.round(grid.cellSize * (label.length > 1 ? 0.34 : 0.46))));
+    const fontSize = Math.min(82, Math.max(32, Math.round(grid.cellSize * (label.length > 1 ? 0.34 : 0.46))));
     ctx.font = `bold ${fontSize}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -213,6 +286,15 @@ export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvas
   return canvas;
 }
 
+export function canvasToBlob(canvas: HTMLCanvasElement, type = 'image/png'): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('No se pudo convertir el canvas a PNG.'));
+    }, type);
+  });
+}
+
 export function downloadTemplatePng(config: TemplateLayoutConfig, filename?: string): void {
   const canvas = renderTemplateToCanvas(config);
   canvas.toBlob((blob) => {
@@ -224,4 +306,89 @@ export function downloadTemplatePng(config: TemplateLayoutConfig, filename?: str
     a.click();
     URL.revokeObjectURL(url);
   }, 'image/png');
+}
+
+export interface ZipProgressInfo {
+  current: number;
+  total: number;
+  label: string;
+}
+
+/**
+ * Generates all character template sheets (+ optional combinations sheet)
+ * with the requested column count and downloads them as a single .zip archive.
+ */
+export async function downloadAllTemplatesZip(
+  cols: number,
+  combinations: string[],
+  includeCombinations = true,
+  onProgress?: (info: ZipProgressInfo) => void
+): Promise<number> {
+  const safeCols = Math.max(1, Math.min(20, Math.round(cols)));
+  const zip = new JSZip();
+
+  const sheets: { filename: string; title: string; chars: string[] }[] = TEMPLATE_PRESETS.map(
+    (preset) => ({
+      filename: `${preset.fileStem}_${preset.chars.length}x${safeCols}.png`,
+      title: `HandWriter-inator — ${preset.title}`,
+      chars: preset.chars,
+    })
+  );
+
+  if (includeCombinations && combinations.length > 0) {
+    // Split combinations cleanly if there are many (>16 per page keeps cells large)
+    const chunkSize = 16;
+    for (let i = 0; i < combinations.length; i += chunkSize) {
+      const chunk = combinations.slice(i, i + chunkSize);
+      const partIdx = Math.floor(i / chunkSize) + 1;
+      const suffix = combinations.length > chunkSize ? `_parte${partIdx}` : '';
+      sheets.push({
+        filename: `09_combinaciones${suffix}_${chunk.length}x${safeCols}.png`,
+        title: `HandWriter-inator — 09 Combinaciones${combinations.length > chunkSize ? ` (parte ${partIdx})` : ''}`,
+        chars: chunk,
+      });
+    }
+  }
+
+  const instructionsLines = [
+    'HANDWRITER-INATOR — PLANTILLAS COMPLETAS',
+    `Columnas / variantes por carácter: ${safeCols}`,
+    `Total de hojas: ${sheets.length}`,
+    '',
+    'CONTENIDO DE CADA ARCHIVO:',
+    ...sheets.map((s) => `- ${s.filename}: ${s.chars.join(' ')}`),
+    '',
+    'CÓMO RELLENARLAS:',
+    '1. Importa cada PNG en tu app de tablet (GoodNotes, Notability, Samsung Notes, Procreate, etc.) sin recortar.',
+    '2. Escribe en tinta oscura (negro o azul oscuro) apoyando cada carácter sobre la línea cian continua.',
+    '3. Varía ligeramente cada casilla #1..#' + safeCols + ' para que el texto final se vea natural.',
+    '4. Exporta de vuelta como PNG manteniendo la proporción original (no borres las líneas cian).',
+    '5. Sube cada hoja en la pestaña "Canvas a×b" → "Plantilla a × b (PNG)", usando el preset correspondiente.',
+  ];
+  zip.file('INSTRUCCIONES.txt', instructionsLines.join('\n'));
+
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    onProgress?.({ current: i + 1, total: sheets.length, label: sheet.filename });
+    const canvas = renderTemplateToCanvas({
+      rows: sheet.chars.length,
+      cols: safeCols,
+      rowLabels: sheet.chars,
+      title: sheet.title,
+    });
+    const blob = await canvasToBlob(canvas, 'image/png');
+    zip.file(sheet.filename, blob);
+    // Yield briefly to keep UI responsive during high-res generation
+    await new Promise((r) => window.setTimeout(r, 0));
+  }
+
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  const url = URL.createObjectURL(zipBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `HandWriter-inator-plantillas-${safeCols}cols.zip`;
+  a.click();
+  URL.revokeObjectURL(url);
+
+  return sheets.length;
 }

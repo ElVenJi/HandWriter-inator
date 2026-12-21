@@ -176,11 +176,26 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </span>
             <input
               type="range"
-              min={20}
-              max={56}
+              min={12}
+              max={68}
               step={1}
               value={settings.fontSize}
               onChange={(e) => onChange({ fontSize: Number(e.target.value) })}
+            />
+          </label>
+
+          <label className="control-row">
+            <span className="control-header">
+              <span>Grosor del trazo</span>
+              <span className="control-value">{settings.strokeWeight.toFixed(1)}×</span>
+            </span>
+            <input
+              type="range"
+              min={0.4}
+              max={2.2}
+              step={0.1}
+              value={settings.strokeWeight}
+              onChange={(e) => onChange({ strokeWeight: Number(e.target.value) })}
             />
           </label>
 

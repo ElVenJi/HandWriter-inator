@@ -40,9 +40,12 @@ export async function preloadTokenImages(tokens: LayoutToken[]): Promise<void> {
 function getTintedCanvas(
   id: string,
   dataUrl: string,
-  inkColor: string
+  inkColor: string,
+  strokeWeight = 1.0,
+  isUserGlyph = false
 ): HTMLCanvasElement | null {
-  const key = `${id}|${inkColor}`;
+  const sw = Math.max(0.4, Math.min(2.2, Number(strokeWeight.toFixed(1))));
+  const key = `${id}|${inkColor}|${isUserGlyph ? sw.toFixed(1) : 'def'}`;
   const cached = tintedCache.get(key);
   if (cached) return cached;
 
@@ -50,12 +53,41 @@ function getTintedCanvas(
   if (!img || !img.complete || img.naturalWidth === 0) return null;
 
   const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth;
-  canvas.height = img.naturalHeight;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: isUserGlyph && sw < 0.98 });
   if (!ctx) return null;
 
-  ctx.drawImage(img, 0, 0);
+  if (isUserGlyph && sw > 1.02) {
+    // Smooth radial dilation to thicken user-drawn ink strokes
+    const radius = (sw - 1) * 2.8;
+    const pad = Math.ceil(radius) + 2;
+    canvas.width = img.naturalWidth + pad * 2;
+    canvas.height = img.naturalHeight + pad * 2;
+    const steps = 12;
+    ctx.drawImage(img, pad, pad);
+    for (let i = 0; i < steps; i++) {
+      const ang = (i / steps) * Math.PI * 2;
+      ctx.drawImage(img, pad + Math.cos(ang) * radius, pad + Math.sin(ang) * radius);
+    }
+  } else {
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    ctx.drawImage(img, 0, 0);
+
+    if (isUserGlyph && sw < 0.98) {
+      // Gentle alpha curve thinning for user-drawn strokes
+      const gamma = 1 / Math.max(0.35, sw);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = imgData.data;
+      for (let i = 3; i < d.length; i += 4) {
+        if (d[i] > 0) {
+          const norm = d[i] / 255;
+          d[i] = Math.round(Math.pow(norm, gamma) * 255);
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+  }
+
   ctx.globalCompositeOperation = 'source-in';
   ctx.fillStyle = inkColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -353,7 +385,13 @@ export function renderPageToCanvas(
       }
 
       if (token.kind === 'glyph' && token.variant) {
-        const tinted = getTintedCanvas(token.variant.id, token.variant.dataUrl, settings.inkColor);
+        const tinted = getTintedCanvas(
+          token.variant.id,
+          token.variant.dataUrl,
+          settings.inkColor,
+          settings.strokeWeight,
+          token.source === 'user'
+        );
         if (!tinted) continue;
 
         const drawH = settings.fontSize * scaleMod;

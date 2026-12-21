@@ -15,7 +15,11 @@ import {
   sliceTemplateImage,
   SliceResult,
 } from '../engine/glyphProcessor';
-import { downloadTemplatePng, TEMPLATE_GEOMETRY } from '../engine/templateCanvas';
+import {
+  downloadTemplatePng,
+  TEMPLATE_GEOMETRY,
+  TEMPLATE_PRESETS,
+} from '../engine/templateCanvas';
 
 interface DrawCellProps {
   index: number;
@@ -523,24 +527,33 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                 <span className="section-label" style={{ alignSelf: 'center', marginRight: 6 }}>
                   Presets rápidos:
                 </span>
-                <button className="btn btn-sm" onClick={() => applyPreset('Minúsculas a–m', 'a b c d e f g h i j k l m', 10)}>
-                  a–m (13×10)
-                </button>
-                <button className="btn btn-sm" onClick={() => applyPreset('Minúsculas n–z + ñ', 'n ñ o p q r s t u v w x y z', 10)}>
-                  n–z + ñ (14×10)
-                </button>
-                <button className="btn btn-sm" onClick={() => applyPreset('Mayúsculas A–M', 'A B C D E F G H I J K L M', 10)}>
-                  A–M (13×10)
-                </button>
-                <button className="btn btn-sm" onClick={() => applyPreset('Mayúsculas N–Z + Ñ', 'N Ñ O P Q R S T U V W X Y Z', 10)}>
-                  N–Z + Ñ (14×10)
-                </button>
-                <button className="btn btn-sm" onClick={() => applyPreset('Combinaciones', combinations.join(' '), 10)}>
-                  Combinaciones ({combinations.length}×10)
+                {TEMPLATE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    className="btn btn-sm"
+                    onClick={() =>
+                      applyPreset(preset.title, preset.chars.join(' '), tplCols)
+                    }
+                  >
+                    {preset.buttonLabel} ({preset.chars.length}×{tplCols})
+                  </button>
+                ))}
+                <button
+                  className="btn btn-sm"
+                  onClick={() =>
+                    applyPreset('Combinaciones', combinations.join(' '), tplCols)
+                  }
+                >
+                  Combinaciones ({combinations.length}×{tplCols})
                 </button>
                 {missingChars.length > 0 && (
-                  <button className="btn btn-warning btn-sm" onClick={() => applyPreset('Faltantes', missingChars.join(' '), 10)}>
-                    Faltantes ({missingChars.length}×10)
+                  <button
+                    className="btn btn-warning btn-sm"
+                    onClick={() =>
+                      applyPreset('Faltantes', missingChars.join(' '), tplCols)
+                    }
+                  >
+                    Faltantes ({missingChars.length}×{tplCols})
                   </button>
                 )}
               </div>
@@ -560,9 +573,9 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                     type="number"
                     className="number-input"
                     min={1}
-                    max={15}
+                    max={20}
                     value={tplCols}
-                    onChange={(e) => setTplCols(Math.max(1, Math.min(15, Number(e.target.value) || 10)))}
+                    onChange={(e) => setTplCols(Math.max(1, Math.min(20, Number(e.target.value) || 10)))}
                   />
                 </label>
                 <label className="field" style={{ gridColumn: 'span 2' }}>

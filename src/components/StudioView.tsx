@@ -8,12 +8,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
+  GlyphStore,
   RenderSettings,
   SAMPLE_TEXT,
   TokenizeResult,
 } from '../types/handwriting';
 import { RenderedPage, renderPageToCanvas } from '../engine/pageRenderer';
 import { importTextFile } from '../engine/fileImporter';
+import { fitSettingsToPageCount } from '../engine/pageFitter';
 import { MissingCharsBanner } from './MissingCharsBanner';
 import { SettingsPanel } from './SettingsPanel';
 
@@ -64,6 +66,9 @@ interface StudioViewProps {
   onChangeText: (text: string) => void;
   settings: RenderSettings;
   onChangeSettings: (patch: Partial<RenderSettings>) => void;
+  userGlyphs: GlyphStore;
+  defaultPool: GlyphStore;
+  combinations: string[];
   tokenizeResult: TokenizeResult;
   pages: RenderedPage[];
   imageVersion: number;
@@ -76,6 +81,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onChangeText,
   settings,
   onChangeSettings,
+  userGlyphs,
+  defaultPool,
+  combinations,
   tokenizeResult,
   pages,
   imageVersion,
@@ -85,6 +93,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [zoom, setZoom] = useState(0.76);
   const [showSettings, setShowSettings] = useState(true);
   const [isImporting, setIsImporting] = useState(false);
+  const [autoFitOnImport, setAutoFitOnImport] = useState(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -94,9 +103,26 @@ export const StudioView: React.FC<StudioViewProps> = ({
     try {
       const doc = await importTextFile(file, true);
       onChangeText(doc.text);
-      onNotify(
-        `Importado "${doc.fileName}"${doc.pages ? ` (${doc.pages} págs.)` : ''}`
-      );
+
+      if (autoFitOnImport && doc.pages > 0) {
+        const fit = fitSettingsToPageCount(
+          doc.text,
+          userGlyphs,
+          defaultPool,
+          combinations,
+          settings,
+          doc.pages
+        );
+        onChangeSettings(fit.patch);
+        const estTag = doc.pagesEstimated ? ' estimadas' : '';
+        onNotify(
+          `Importado "${doc.fileName}" (${doc.pages} págs.${estTag}) → ajustado a ${fit.achievedPages} ${fit.achievedPages === 1 ? 'página' : 'páginas'} (tamaño ${fit.patch.fontSize ?? settings.fontSize}px).`
+        );
+      } else {
+        onNotify(
+          `Importado "${doc.fileName}" (${doc.pages} ${doc.pages === 1 ? 'pág.' : 'págs.'}${doc.pagesEstimated ? ' est.' : ''}).`
+        );
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No se pudo leer el archivo.';
       onNotify(`Error al importar: ${message}`);
@@ -165,10 +191,25 @@ export const StudioView: React.FC<StudioViewProps> = ({
         />
 
         <div className="editor-footer">
-          <span>
-            {wordCount} palabras · {text.length} caracteres · {pages.length}{' '}
-            {pages.length === 1 ? 'página' : 'páginas'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <span>
+              {wordCount} palabras · {text.length} caracteres · {pages.length}{' '}
+              {pages.length === 1 ? 'página' : 'páginas'}
+            </span>
+            <label
+              className="toggle-row"
+              style={{ gap: 6, fontSize: 11.5 }}
+              title="Al cargar un archivo, ajusta tamaño de letra e interlineado automáticamente para igualar su número de páginas."
+            >
+              <input
+                type="checkbox"
+                style={{ width: 13, height: 13 }}
+                checked={autoFitOnImport}
+                onChange={(e) => setAutoFitOnImport(e.target.checked)}
+              />
+              <span>Auto-ajustar páginas al importar</span>
+            </label>
+          </div>
           <span>
             Ligaduras: {stats.combinationsApplied}/{stats.combinationOpportunities} · Propios:{' '}
             {stats.userGlyphs}/{stats.totalGlyphs}

@@ -10,9 +10,14 @@ Esta carpeta contiene las hojas PNG listas para rellenar en tu tablet (GoodNotes
 | `02_minusculas_n-z_14x10.png` | `14 × 10` | `n ñ o p q r s t u v w x y z` |
 | `03_mayusculas_A-M_13x10.png` | `13 × 10` | `A B C D E F G H I J K L M` |
 | `04_mayusculas_N-Z_14x10.png` | `14 × 10` | `N Ñ O P Q R S T U V W X Y Z` |
-| `05_numeros_puntuacion_16x10.png` | `16 × 10` | `0–9 . , ; : ! ?` |
-| `06_acentos_y_combinaciones_14x10.png` | `14 × 10` | `á é í ó ú ü` y combinaciones `la al de el en es qu ch` |
+| `05_numeros_10x10.png` | `10 × 10` | `0 1 2 3 4 5 6 7 8 9` |
+| `06_acentos_12x10.png` | `12 × 10` | `á é í ó ú ü Á É Í Ó Ú Ü` |
+| `07_puntuacion_12x10.png` | `12 × 10` | `. , ; : ! ? ¡ ¿ - – — _` |
+| `08_simbolos_19x10.png` | `19 × 10` | `( ) [ ] { } " ' / @ # $ % & * + = < >` |
+| `09_combinaciones_8x10.png` | `8 × 10` | `la al de el en es qu ch` |
 | `plantilla_vacia_10x10.png` | `10 × 10` | Libre para símbolos extra o tus propias combinaciones |
+
+> **Tip:** Desde la pestaña **Paquete** de la app web puedes descargar **todas las plantillas juntas en un `.zip`** personalizando el número de columnas (1–20 variantes por carácter).
 
 ## Cómo rellenarlas correctamente
 

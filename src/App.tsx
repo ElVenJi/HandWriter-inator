@@ -48,7 +48,7 @@ const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const defaultPool = useMemo(() => getDefaultPool(), []);
+  const defaultPool = useMemo(() => getDefaultPool(settings.strokeWeight), [settings.strokeWeight]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -246,6 +246,9 @@ const App: React.FC = () => {
             onChangeText={setText}
             settings={settings}
             onChangeSettings={handleChangeSettings}
+            userGlyphs={userGlyphs}
+            defaultPool={defaultPool}
+            combinations={combinations}
             tokenizeResult={tokenizeResult}
             pages={pages}
             imageVersion={imageVersion}

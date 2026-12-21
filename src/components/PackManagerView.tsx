@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Download, PenTool, Trash2, Upload } from 'lucide-react';
+import { Download, FileArchive, PenTool, Trash2, Upload } from 'lucide-react';
 import { GlyphStore, RenderSettings } from '../types/handwriting';
 import { exportPackAsJson, parsePackFile } from '../storage/glyphDb';
+import { downloadAllTemplatesZip, TEMPLATE_PRESETS } from '../engine/templateCanvas';
 
 interface PackManagerViewProps {
   userGlyphs: GlyphStore;
@@ -29,7 +30,32 @@ export const PackManagerView: React.FC<PackManagerViewProps> = ({
   onNotify,
 }) => {
   const [filter, setFilter] = useState<'user' | 'default'>('user');
+  const [zipCols, setZipCols] = useState(10);
+  const [includeCombosInZip, setIncludeCombosInZip] = useState(true);
+  const [zipProgress, setZipProgress] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const totalZipSheets =
+    TEMPLATE_PRESETS.length +
+    (includeCombosInZip && combinations.length > 0 ? Math.ceil(combinations.length / 16) : 0);
+  const totalPresetChars = TEMPLATE_PRESETS.reduce((acc, p) => acc + p.chars.length, 0);
+
+  const handleDownloadAllZip = async () => {
+    setZipProgress(`Preparando 0/${totalZipSheets}…`);
+    try {
+      const count = await downloadAllTemplatesZip(
+        zipCols,
+        combinations,
+        includeCombosInZip,
+        (info) => setZipProgress(`Generando ${info.current}/${info.total}…`)
+      );
+      onNotify(`Descargado ZIP con ${count} plantillas (${zipCols} columnas por carácter).`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error al generar el ZIP de plantillas.');
+    } finally {
+      setZipProgress(null);
+    }
+  };
 
   const userKeys = Object.keys(userGlyphs).sort((a, b) => a.length - b.length || a.localeCompare(b));
   const defaultKeys = Object.keys(defaultPool).sort((a, b) => a.length - b.length || a.localeCompare(b));
@@ -128,6 +154,55 @@ export const PackManagerView: React.FC<PackManagerViewProps> = ({
                 Vaciar mis glifos
               </button>
             )}
+          </div>
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="draw-toolbar">
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <FileArchive size={17} />
+                Descargar todas las plantillas (.zip)
+              </div>
+              <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                Genera en un solo archivo <strong>.zip</strong> las {totalZipSheets} hojas A4 (300 DPI) con los {totalPresetChars} caracteres soportados (minúsculas, mayúsculas, números, acentos, puntuación y símbolos{includeCombosInZip && combinations.length > 0 ? ` + ${combinations.length} combinaciones` : ''}) e instrucciones incluidas.
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
+              Columnas / variantes por carácter:
+              <input
+                type="number"
+                className="number-input"
+                style={{ width: 70, padding: '5px 8px' }}
+                min={1}
+                max={20}
+                value={zipCols}
+                onChange={(e) => setZipCols(Math.max(1, Math.min(20, Number(e.target.value) || 10)))}
+              />
+            </label>
+
+            {combinations.length > 0 && (
+              <label className="toggle-row" style={{ gap: 8 }}>
+                <span>Incluir mis combinaciones ({combinations.length})</span>
+                <input
+                  type="checkbox"
+                  checked={includeCombosInZip}
+                  onChange={(e) => setIncludeCombosInZip(e.target.checked)}
+                />
+              </label>
+            )}
+
+            <button
+              className="btn btn-primary"
+              disabled={zipProgress !== null}
+              onClick={() => void handleDownloadAllZip()}
+            >
+              <Download size={14} />
+              {zipProgress ?? `Descargar ZIP (${totalZipSheets} hojas)`}
+            </button>
           </div>
         </div>
 

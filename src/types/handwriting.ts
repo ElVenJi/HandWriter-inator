@@ -44,6 +44,7 @@ export interface GlyphPackFile {
 
 export interface RenderSettings {
   fontSize: number;          // Base glyph height in px (at scale=1)
+  strokeWeight: number;      // Stroke thickness multiplier (0.4..2.2)
   lineHeight: number;        // Line height multiplier (e.g. 1.55)
   letterSpacing: number;     // Extra horizontal gap between glyphs (px)
   wordSpacing: number;       // Space width multiplier (e.g. 1.0)
@@ -69,6 +70,7 @@ export interface RenderSettings {
 
 export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
   fontSize: 34,
+  strokeWeight: 1.0,
   lineHeight: 1.5,
   letterSpacing: 1.2,
   wordSpacing: 0.95,

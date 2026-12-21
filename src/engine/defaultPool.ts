@@ -397,7 +397,12 @@ function drawSmoothStroke(
   ctx.stroke();
 }
 
-function renderVariant(key: string, def: GlyphDef, variantIndex: number): GlyphVariant {
+function renderVariant(
+  key: string,
+  def: GlyphDef,
+  variantIndex: number,
+  strokeWeight = 1.0
+): GlyphVariant {
   const rng = createSeededRng(hashString(`hwi-default:${key}:${variantIndex}`));
   const cellHeight = 112;
   const padY = 8;
@@ -411,7 +416,7 @@ function renderVariant(key: string, def: GlyphDef, variantIndex: number): GlyphV
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     return {
-      id: `def_${key}_${variantIndex}`,
+      id: `def_${key}_${variantIndex}_w${strokeWeight.toFixed(1)}`,
       dataUrl: '',
       width,
       height: cellHeight,
@@ -421,7 +426,7 @@ function renderVariant(key: string, def: GlyphDef, variantIndex: number): GlyphV
   }
 
   const slant = (rng() - 0.45) * 0.14; // subtle natural forward/back lean
-  const strokeWidth = 3.2 + (rng() - 0.5) * 0.9;
+  const strokeWidth = Math.max(1.1, (3.2 + (rng() - 0.5) * 0.9) * strokeWeight);
   const scaleXMod = 1 + (rng() - 0.5) * 0.08;
   const scaleYMod = 1 + (rng() - 0.5) * 0.06;
 
@@ -442,7 +447,7 @@ function renderVariant(key: string, def: GlyphDef, variantIndex: number): GlyphV
   }
 
   return {
-    id: `def_${key}_${variantIndex}`,
+    id: `def_${key}_${variantIndex}_w${strokeWeight.toFixed(1)}`,
     dataUrl: canvas.toDataURL('image/png'),
     width,
     height: cellHeight,
@@ -451,17 +456,21 @@ function renderVariant(key: string, def: GlyphDef, variantIndex: number): GlyphV
   };
 }
 
-let cachedPool: GlyphStore | null = null;
+const poolCache = new Map<string, GlyphStore>();
 
 export const DEFAULT_POOL_VARIANTS_PER_GLYPH = 10;
 
-export function getDefaultPool(): GlyphStore {
-  if (cachedPool) return cachedPool;
+export function getDefaultPool(strokeWeight = 1.0): GlyphStore {
+  const clamped = Math.max(0.4, Math.min(2.2, Number(strokeWeight.toFixed(1))));
+  const cacheKey = clamped.toFixed(1);
+  const existing = poolCache.get(cacheKey);
+  if (existing) return existing;
+
   const store: GlyphStore = {};
 
   for (const [char, def] of Object.entries(GLYPH_DEFS)) {
     store[char] = Array.from({ length: DEFAULT_POOL_VARIANTS_PER_GLYPH }, (_, idx) =>
-      renderVariant(char, def, idx)
+      renderVariant(char, def, idx, clamped)
     );
   }
 
@@ -470,12 +479,15 @@ export function getDefaultPool(): GlyphStore {
     const def = buildLigatureDef(combo);
     if (def) {
       store[combo] = Array.from({ length: DEFAULT_POOL_VARIANTS_PER_GLYPH }, (_, idx) =>
-        renderVariant(combo, def, idx)
+        renderVariant(combo, def, idx, clamped)
       );
     }
   }
 
-  cachedPool = store;
+  if (poolCache.size > 12) {
+    poolCache.clear();
+  }
+  poolCache.set(cacheKey, store);
   return store;
 }
 
