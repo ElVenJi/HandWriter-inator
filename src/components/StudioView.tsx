@@ -38,7 +38,7 @@ const PageCanvas: React.FC<PageCanvasProps> = ({
     const canvas = ref.current;
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    renderPageToCanvas(canvas, page, settings, zoom * dpr);
+    renderPageToCanvas(canvas, page, settings, Math.min(zoom * dpr, 2.5));
   }, [page, settings, zoom, imageVersion]);
 
   return (
@@ -94,7 +94,103 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [showSettings, setShowSettings] = useState(true);
   const [isImporting, setIsImporting] = useState(false);
   const [autoFitOnImport, setAutoFitOnImport] = useState(true);
+  const [isPanning, setIsPanning] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const deskRef = useRef<HTMLDivElement | null>(null);
+  const panStateRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+
+  const clampZoom = React.useCallback(
+    (z: number) => Math.max(0.3, Math.min(2.5, Number(z.toFixed(2)))),
+    []
+  );
+
+  const applyZoom = React.useCallback(
+    (nextZoomRaw: number) => {
+      const desk = deskRef.current;
+      const nextZoom = clampZoom(nextZoomRaw);
+      if (!desk) {
+        setZoom(nextZoom);
+        return;
+      }
+      // Preserve relative scroll center across zoom changes
+      const prevCenterX = (desk.scrollLeft + desk.clientWidth / 2) / Math.max(1, desk.scrollWidth);
+      const prevCenterY = (desk.scrollTop + desk.clientHeight / 2) / Math.max(1, desk.scrollHeight);
+      setZoom(nextZoom);
+      window.requestAnimationFrame(() => {
+        if (!deskRef.current) return;
+        deskRef.current.scrollLeft = Math.max(
+          0,
+          prevCenterX * deskRef.current.scrollWidth - deskRef.current.clientWidth / 2
+        );
+        deskRef.current.scrollTop = Math.max(
+          0,
+          prevCenterY * deskRef.current.scrollHeight - deskRef.current.clientHeight / 2
+        );
+      });
+    },
+    [clampZoom]
+  );
+
+  const handleFitWidth = React.useCallback(() => {
+    const desk = deskRef.current;
+    const baseWidth = pages[0]?.width ?? 794;
+    if (!desk) return;
+    const available = Math.max(240, desk.clientWidth - 48);
+    applyZoom(available / baseWidth);
+  }, [pages, applyZoom]);
+
+  // Ctrl + wheel / trackpad pinch zoom inside the preview desk
+  useEffect(() => {
+    const desk = deskRef.current;
+    if (!desk) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoom((z) => clampZoom(z + delta));
+    };
+    desk.addEventListener('wheel', onWheel, { passive: false });
+    return () => desk.removeEventListener('wheel', onWheel);
+  }, [clampZoom]);
+
+  const handleDeskMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const desk = deskRef.current;
+    if (!desk) return;
+    panStateRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: desk.scrollLeft,
+      scrollTop: desk.scrollTop,
+    };
+    setIsPanning(true);
+  };
+
+  useEffect(() => {
+    if (!isPanning) return;
+    const onMouseMove = (e: MouseEvent) => {
+      const desk = deskRef.current;
+      const pan = panStateRef.current;
+      if (!desk || !pan) return;
+      desk.scrollLeft = pan.scrollLeft - (e.clientX - pan.startX);
+      desk.scrollTop = pan.scrollTop - (e.clientY - pan.startY);
+    };
+    const onMouseUp = () => {
+      panStateRef.current = null;
+      setIsPanning(false);
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [isPanning]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -226,20 +322,32 @@ export const StudioView: React.FC<StudioViewProps> = ({
           <div className="toolbar-group">
             <button
               className="btn btn-sm"
-              onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
-              title="Reducir zoom"
+              onClick={() => applyZoom(zoom - 0.1)}
+              title="Reducir zoom (Ctrl + rueda)"
             >
               <ZoomOut size={13} />
             </button>
-            <span style={{ fontSize: 12, minWidth: 42, textAlign: 'center', fontFamily: '"JetBrains Mono", monospace' }}>
-              {Math.round(zoom * 100)}%
-            </span>
             <button
               className="btn btn-sm"
-              onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
-              title="Aumentar zoom"
+              onClick={() => applyZoom(1)}
+              title="Restablecer zoom al 100%"
+              style={{ fontSize: 12, minWidth: 52, fontFamily: '"JetBrains Mono", monospace' }}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => applyZoom(zoom + 0.1)}
+              title="Aumentar zoom (Ctrl + rueda)"
             >
               <ZoomIn size={13} />
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={handleFitWidth}
+              title="Ajustar hoja al ancho del panel"
+            >
+              Ajustar
             </button>
             {!showSettings && (
               <button
@@ -254,16 +362,23 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
         </div>
 
-        <div className="preview-desk">
-          {pages.map((page) => (
-            <PageCanvas
-              key={page.pageIndex}
-              page={page}
-              settings={settings}
-              zoom={zoom}
-              imageVersion={imageVersion}
-            />
-          ))}
+        <div
+          ref={deskRef}
+          className={`preview-desk pannable ${isPanning ? 'panning' : ''}`}
+          onMouseDown={handleDeskMouseDown}
+          title="Arrastra para desplazarte • Ctrl + rueda para zoom"
+        >
+          <div className="preview-pages-stack">
+            {pages.map((page) => (
+              <PageCanvas
+                key={page.pageIndex}
+                page={page}
+                settings={settings}
+                zoom={zoom}
+                imageVersion={imageVersion}
+              />
+            ))}
+          </div>
         </div>
       </section>
 

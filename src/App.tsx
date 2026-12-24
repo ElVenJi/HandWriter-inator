@@ -49,7 +49,7 @@ const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const defaultPool = useMemo(() => getDefaultPool(settings.strokeWeight), [settings.strokeWeight]);
+  const defaultPool = useMemo(() => getDefaultPool(1.0), []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);

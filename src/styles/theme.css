@@ -394,16 +394,32 @@ textarea {
   font-weight: 600;
 }
 
-/* Preview desk */
+/* Preview desk — pure scroll container so horizontal overflow never clips left edge */
 .preview-desk {
   flex: 1;
   overflow: auto;
   background: var(--bg-canvas-desk);
-  padding: 24px;
+  padding: 0;
+  position: relative;
+}
+
+.preview-desk.pannable {
+  cursor: grab;
+}
+
+.preview-desk.panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.preview-pages-stack {
+  min-width: 100%;
+  width: max-content;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 28px;
+  padding: 24px;
 }
 
 .page-frame {

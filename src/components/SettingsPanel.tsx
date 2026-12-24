@@ -38,6 +38,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onChange,
   onClose,
 }) => {
+  const [strokeWeightDraft, setStrokeWeightDraft] = React.useState(settings.strokeWeight);
+
+  React.useEffect(() => {
+    setStrokeWeightDraft(settings.strokeWeight);
+  }, [settings.strokeWeight]);
+
+  React.useEffect(() => {
+    if (strokeWeightDraft === settings.strokeWeight) return;
+    const id = window.setTimeout(() => {
+      onChange({ strokeWeight: strokeWeightDraft });
+    }, 120);
+    return () => window.clearTimeout(id);
+  }, [strokeWeightDraft, settings.strokeWeight, onChange]);
+
   return (
     <aside className="settings-panel" aria-label="Parámetros de aleatoriedad y hoja">
       <div className="pane-toolbar">
@@ -187,15 +201,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <label className="control-row">
             <span className="control-header">
               <span>Grosor del trazo</span>
-              <span className="control-value">{settings.strokeWeight.toFixed(1)}×</span>
+              <span className="control-value">{strokeWeightDraft.toFixed(1)}×</span>
             </span>
             <input
               type="range"
               min={0.4}
               max={2.2}
               step={0.1}
-              value={settings.strokeWeight}
-              onChange={(e) => onChange({ strokeWeight: Number(e.target.value) })}
+              value={strokeWeightDraft}
+              onChange={(e) => setStrokeWeightDraft(Number(e.target.value))}
             />
           </label>
 
