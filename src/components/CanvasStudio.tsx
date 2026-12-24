@@ -16,7 +16,7 @@ import {
   isPdfFile,
   LoadedPdfTemplate,
   loadPdfTemplatePages,
-  sliceLoadedPdfTemplate,
+  sliceLoadedPdfTemplateAsync,
   sliceTemplateImage,
   SliceResult,
 } from '../engine/glyphProcessor';
@@ -243,19 +243,35 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
   const [tplCols, setTplCols] = useState(10);
   const [tplCharsText, setTplCharsText] = useState('a b c d e f g h i j k l m');
   const [tplTitle, setTplTitle] = useState('HandWriter-inator — Mi letra (a–m)');
+  const [thresholdDraft, setThresholdDraft] = useState(195);
   const [threshold, setThreshold] = useState(195);
   const [uploadedImg, setUploadedImg] = useState<HTMLImageElement | null>(null);
   const [uploadedPdf, setUploadedPdf] = useState<LoadedPdfTemplate | null>(null);
   const [isLoadingPdf, setIsLoadingPdf] = useState(false);
+  const [isImportingPack, setIsImportingPack] = useState(false);
+  const [processingState, setProcessingState] = useState<{
+    label: string;
+    current: number;
+    total: number;
+    indeterminate?: boolean;
+  } | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [pdfMetaSummary, setPdfMetaSummary] = useState<{
     fileName: string;
     numPages: number;
     usedManifest: boolean;
+    colsSource: 'manifest' | 'optical' | 'filename' | null;
+    resolvedCols: number;
     pageSummaries: string[];
   } | null>(null);
   const [slicePreview, setSlicePreview] = useState<SliceResult | null>(null);
   const tplFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Debounce sensitivity slider so dragging never freezes the UI
+  useEffect(() => {
+    const id = window.setTimeout(() => setThreshold(thresholdDraft), 350);
+    return () => window.clearTimeout(id);
+  }, [thresholdDraft]);
 
   const parsedRowLabels = React.useMemo(() => {
     const tokens = tplCharsText
@@ -268,36 +284,83 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
   const tplRows = parsedRowLabels.length;
 
   useEffect(() => {
+    let cancelled = false;
+
     if (uploadedPdf) {
-      const result = sliceLoadedPdfTemplate(uploadedPdf, {
-        cols: tplCols,
-        rowLabels: parsedRowLabels,
-        combinations,
-        threshold,
+      setProcessingState({
+        label: `Analizando páginas del PDF (0/${uploadedPdf.numPages})…`,
+        current: 0,
+        total: uploadedPdf.numPages,
       });
-      setSlicePreview(result);
-      setPdfMetaSummary({
-        fileName: uploadedPdf.fileName,
-        numPages: uploadedPdf.numPages,
-        usedManifest: result.usedManifest,
-        pageSummaries: result.pageSummaries,
+
+      void sliceLoadedPdfTemplateAsync(
+        uploadedPdf,
+        {
+          cols: tplCols,
+          rowLabels: parsedRowLabels,
+          combinations,
+          threshold,
+        },
+        (current, total, pageTitle) => {
+          if (cancelled) return;
+          setProcessingState({
+            label: `Recortando caracteres — pág. ${current}/${total} (${pageTitle})…`,
+            current,
+            total,
+          });
+        },
+        () => cancelled
+      ).then((result) => {
+        if (cancelled || !result) return;
+        setSlicePreview(result);
+        setPdfMetaSummary({
+          fileName: uploadedPdf.fileName,
+          numPages: uploadedPdf.numPages,
+          usedManifest: result.usedManifest,
+          colsSource: uploadedPdf.detectedColsSource,
+          resolvedCols: result.resolvedCols,
+          pageSummaries: result.pageSummaries,
+        });
+        setProcessingState(null);
       });
-      return;
+
+      return () => {
+        cancelled = true;
+      };
     }
 
     setPdfMetaSummary(null);
 
     if (!uploadedImg) {
       setSlicePreview(null);
+      setProcessingState(null);
       return;
     }
-    const result = sliceTemplateImage(uploadedImg, {
-      rows: tplRows,
-      cols: tplCols,
-      rowLabels: parsedRowLabels,
-      threshold,
+
+    setProcessingState({
+      label: 'Recortando casillas de la imagen…',
+      current: 0,
+      total: 1,
+      indeterminate: true,
     });
-    setSlicePreview(result);
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      const result = sliceTemplateImage(uploadedImg, {
+        rows: tplRows,
+        cols: tplCols,
+        rowLabels: parsedRowLabels,
+        threshold,
+      });
+      if (!cancelled) {
+        setSlicePreview(result);
+        setProcessingState(null);
+      }
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [uploadedImg, uploadedPdf, tplRows, tplCols, parsedRowLabels, combinations, threshold]);
 
   const processTemplateFile = React.useCallback(
@@ -307,21 +370,35 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
       if (isPdf) {
         setIsLoadingPdf(true);
         setUploadedImg(null);
+        setSlicePreview(null);
+        setProcessingState({
+          label: `Leyendo PDF "${file.name}"…`,
+          current: 0,
+          total: 1,
+          indeterminate: true,
+        });
         try {
-          const loaded = await loadPdfTemplatePages(file);
-          setUploadedPdf(loaded);
-          if (loaded.manifest) {
-            setTplCols(loaded.manifest.cols);
-            onNotify(
-              `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}, formato detectado automáticamente).`
-            );
-          } else {
-            onNotify(
-              `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}). Revisa las casillas detectadas.`
-            );
+          const loaded = await loadPdfTemplatePages(file, 1750, (cur, total) => {
+            setProcessingState({
+              label: `Renderizando PDF — página ${cur} de ${total}…`,
+              current: cur,
+              total,
+            });
+          });
+          if (loaded.detectedCols !== null) {
+            setTplCols(loaded.detectedCols);
           }
+          setUploadedPdf(loaded);
+          const colsNote =
+            loaded.detectedCols !== null
+              ? `, ${loaded.detectedCols} columnas detectadas`
+              : '';
+          onNotify(
+            `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}${colsNote}).`
+          );
         } catch (err) {
           setUploadedPdf(null);
+          setProcessingState(null);
           const msg =
             err instanceof Error
               ? `No se pudo leer el PDF "${file.name}": ${err.message}`
@@ -335,6 +412,12 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
       }
 
       setUploadedPdf(null);
+      setProcessingState({
+        label: `Cargando imagen "${file.name}"…`,
+        current: 0,
+        total: 1,
+        indeterminate: true,
+      });
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
@@ -342,6 +425,7 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
         URL.revokeObjectURL(url);
       };
       img.onerror = () => {
+        setProcessingState(null);
         const msg = `No se pudo cargar "${file.name}". Usa un archivo PDF, PNG, JPG o WEBP válido.`;
         setUploadError(msg);
         onNotify(msg);
@@ -368,17 +452,36 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
 
   const handleConfirmTemplateImport = async () => {
     if (!slicePreview || slicePreview.detectedCells === 0) {
-      onNotify('No se detectaron trazos en la plantilla. Ajusta el umbral de tinta.');
+      onNotify('No se detectaron trazos en la plantilla. Sube la sensibilidad de tinta.');
       return;
     }
-    await onBulkImport(slicePreview.glyphs);
-    onNotify(
-      `Importadas ${slicePreview.detectedCells} variantes en ${Object.keys(slicePreview.glyphs).length} caracteres.`
-    );
-    setUploadedImg(null);
-    setUploadedPdf(null);
-    setPdfMetaSummary(null);
-    setSlicePreview(null);
+    setIsImportingPack(true);
+    setProcessingState({
+      label: `Guardando ${slicePreview.detectedCells} variantes en tu paquete…`,
+      current: 0,
+      total: 1,
+      indeterminate: true,
+    });
+    // Yield briefly so the spinner & progress bar render immediately before IndexedDB work
+    await new Promise((r) => window.setTimeout(r, 30));
+    try {
+      await onBulkImport(slicePreview.glyphs);
+      onNotify(
+        `Importadas ${slicePreview.detectedCells} variantes en ${Object.keys(slicePreview.glyphs).length} caracteres.`
+      );
+      setUploadedImg(null);
+      setUploadedPdf(null);
+      setPdfMetaSummary(null);
+      setSlicePreview(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? `Error al guardar en el paquete: ${err.message}` : 'Error al guardar en el paquete.';
+      setUploadError(msg);
+      onNotify(msg);
+    } finally {
+      setIsImportingPack(false);
+      setProcessingState(null);
+    }
   };
 
   const applyPreset = (label: string, chars: string, cols = 10) => {
@@ -714,13 +817,39 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                 />
                 <button
                   className="btn"
-                  disabled={isLoadingPdf}
+                  disabled={isLoadingPdf || isImportingPack}
                   onClick={() => tplFileRef.current?.click()}
                 >
-                  <Upload size={14} />
-                  {isLoadingPdf ? 'Leyendo PDF…' : 'Subir plantilla (PNG / PDF)'}
+                  {isLoadingPdf ? <span className="spinner" aria-hidden="true" /> : <Upload size={14} />}
+                  {isLoadingPdf ? 'Procesando PDF…' : 'Subir plantilla (PNG / PDF)'}
                 </button>
               </div>
+
+              {processingState && (
+                <div className="loading-card" role="status" aria-live="polite">
+                  <div className="loading-header">
+                    <span className="spinner spinner-lg" aria-hidden="true" />
+                    <span>{processingState.label}</span>
+                  </div>
+                  <div className="progress-bar">
+                    <div
+                      className={`progress-bar-fill ${processingState.indeterminate ? 'indeterminate' : ''}`}
+                      style={
+                        processingState.indeterminate
+                          ? undefined
+                          : {
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (processingState.current / Math.max(1, processingState.total)) * 100
+                                )
+                              )}%`,
+                            }
+                      }
+                    />
+                  </div>
+                </div>
+              )}
 
               {uploadError && (
                 <div
@@ -770,23 +899,48 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                         width: '100%',
                         order: 3,
                         fontSize: 12.5,
-                        padding: '9px 12px',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
                       }}
                     >
-                      <strong>
-                        PDF de {pdfMetaSummary.numPages}{' '}
-                        {pdfMetaSummary.numPages === 1 ? 'página' : 'páginas'} procesado
-                      </strong>{' '}
-                      ({pdfMetaSummary.fileName}) —{' '}
-                      {pdfMetaSummary.usedManifest
-                        ? 'formato detectado automáticamente desde los metadatos del PDF.'
-                        : pdfMetaSummary.numPages > 1
-                        ? `asignado por orden estándar con ${tplCols} columnas (puedes ajustar las columnas si usaste otro número).`
-                        : `usando las filas y ${tplCols} columnas configuradas arriba.`}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                        <span>
+                          <strong>
+                            PDF de {pdfMetaSummary.numPages}{' '}
+                            {pdfMetaSummary.numPages === 1 ? 'página' : 'páginas'} procesado
+                          </strong>{' '}
+                          ({pdfMetaSummary.fileName}) —{' '}
+                          {pdfMetaSummary.usedManifest
+                            ? `metadatos intactos (${pdfMetaSummary.resolvedCols} columnas).`
+                            : pdfMetaSummary.colsSource === 'optical'
+                            ? `${pdfMetaSummary.resolvedCols} columnas detectadas automáticamente desde la cuadrícula.`
+                            : pdfMetaSummary.colsSource === 'filename'
+                            ? `${pdfMetaSummary.resolvedCols} columnas detectadas desde el nombre del archivo.`
+                            : `asignado por orden estándar con ${tplCols} columnas.`}
+                        </span>
+
+                        {!pdfMetaSummary.usedManifest && (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                            Columnas:
+                            <input
+                              type="number"
+                              className="number-input"
+                              style={{ width: 62, padding: '3px 7px' }}
+                              min={1}
+                              max={20}
+                              value={tplCols}
+                              onChange={(e) =>
+                                setTplCols(Math.max(1, Math.min(20, Number(e.target.value) || 10)))
+                              }
+                            />
+                          </label>
+                        )}
+                      </div>
                       {pdfMetaSummary.pageSummaries.length > 1 && (
                         <div
                           style={{
-                            marginTop: 5,
                             fontSize: 11.5,
                             color: 'var(--text-secondary)',
                             fontFamily: '"JetBrains Mono", monospace',
@@ -798,19 +952,31 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                     </div>
                   )}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                      Umbral tinta ({threshold}):
-                      <input
-                        type="range"
-                        style={{ width: 120 }}
-                        min={110}
-                        max={240}
-                        value={threshold}
-                        onChange={(e) => setThreshold(Number(e.target.value))}
-                      />
-                    </label>
-                    <button className="btn btn-primary" onClick={handleConfirmTemplateImport}>
-                      Importar al paquete
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                        <span>Sensibilidad de tinta ({thresholdDraft}):</span>
+                        <input
+                          type="range"
+                          style={{ width: 130 }}
+                          min={110}
+                          max={240}
+                          value={thresholdDraft}
+                          onChange={(e) => setThresholdDraft(Number(e.target.value))}
+                        />
+                      </label>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        Más alto capta trazos suaves · Más bajo limpia manchas del fondo
+                      </span>
+                    </div>
+                    <button
+                      className="btn btn-primary"
+                      disabled={isImportingPack || Boolean(processingState)}
+                      onClick={() => void handleConfirmTemplateImport()}
+                    >
+                      {isImportingPack && <span className="spinner" aria-hidden="true" />}
+                      {isImportingPack
+                        ? 'Guardando en paquete…'
+                        : 'Importar al paquete'}
                     </button>
                   </div>
                 </div>
