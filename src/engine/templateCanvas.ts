@@ -91,21 +91,24 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
  * All coordinates are derived deterministically from page dimensions + (rows, cols).
  */
 export const TEMPLATE_GEOMETRY = {
-  width: 2480,   // A4 @ 300 DPI
-  height: 3508,  // A4 @ 300 DPI
-  marginX: 120,
-  headerHeight: 340,
-  footerHeight: 150,
-  labelColWidth: 180,
+  width: 2480,   // A4 portrait @ 300 DPI
+  height: 3508,  // A4 portrait @ 300 DPI
+  marginX: 56,
+  headerHeight: 228,
+  footerHeight: 92,
+  labelColWidth: 124,
   baselineRatio: 0.72,
   xHeightRatio: 0.36,
   ascenderRatio: 0.14,
   guideColor: '#8AD8F0', // Cyan light — filtered out automatically during slicing
 };
 
+export type TemplateOrientation = 'portrait' | 'landscape';
+
 export interface ComputedGrid {
   pageWidth: number;
   pageHeight: number;
+  orientation: TemplateOrientation;
   gridX: number;
   gridY: number;
   cellSize: number;
@@ -121,8 +124,11 @@ export function computeTemplateGrid(
   pageWidth = TEMPLATE_GEOMETRY.width,
   pageHeight = TEMPLATE_GEOMETRY.height
 ): ComputedGrid {
-  const scaleX = pageWidth / TEMPLATE_GEOMETRY.width;
-  const scaleY = pageHeight / TEMPLATE_GEOMETRY.height;
+  const orientation: TemplateOrientation = pageWidth > pageHeight ? 'landscape' : 'portrait';
+  const refLong = TEMPLATE_GEOMETRY.height;
+  const refShort = TEMPLATE_GEOMETRY.width;
+  const scaleX = pageWidth / (orientation === 'landscape' ? refLong : refShort);
+  const scaleY = pageHeight / (orientation === 'landscape' ? refShort : refLong);
   const marginX = Math.round(TEMPLATE_GEOMETRY.marginX * scaleX);
   const headerH = Math.round(TEMPLATE_GEOMETRY.headerHeight * scaleY);
   const footerH = Math.round(TEMPLATE_GEOMETRY.footerHeight * scaleY);
@@ -142,6 +148,7 @@ export function computeTemplateGrid(
   return {
     pageWidth,
     pageHeight,
+    orientation,
     gridX,
     gridY,
     cellSize,
@@ -152,15 +159,43 @@ export function computeTemplateGrid(
   };
 }
 
+/**
+ * Picks A4 portrait or landscape based on whichever produces larger writing cells.
+ */
+export function pickTemplateOrientation(rows: number, cols: number): {
+  orientation: TemplateOrientation;
+  width: number;
+  height: number;
+  cellSize: number;
+} {
+  const pGrid = computeTemplateGrid(rows, cols, TEMPLATE_GEOMETRY.width, TEMPLATE_GEOMETRY.height);
+  const lGrid = computeTemplateGrid(rows, cols, TEMPLATE_GEOMETRY.height, TEMPLATE_GEOMETRY.width);
+  if (lGrid.cellSize > pGrid.cellSize) {
+    return {
+      orientation: 'landscape',
+      width: TEMPLATE_GEOMETRY.height,
+      height: TEMPLATE_GEOMETRY.width,
+      cellSize: lGrid.cellSize,
+    };
+  }
+  return {
+    orientation: 'portrait',
+    width: TEMPLATE_GEOMETRY.width,
+    height: TEMPLATE_GEOMETRY.height,
+    cellSize: pGrid.cellSize,
+  };
+}
+
 export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvasElement {
   const { rows, cols, rowLabels, title } = config;
+  const best = pickTemplateOrientation(rows, cols);
   const canvas = document.createElement('canvas');
-  canvas.width = TEMPLATE_GEOMETRY.width;
-  canvas.height = TEMPLATE_GEOMETRY.height;
+  canvas.width = best.width;
+  canvas.height = best.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  const grid = computeTemplateGrid(rows, cols);
+  const grid = computeTemplateGrid(rows, cols, best.width, best.height);
 
   // Clean white background
   ctx.fillStyle = '#FFFFFF';
@@ -168,33 +203,28 @@ export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvas
 
   // Subtle top bar
   ctx.fillStyle = '#1E293B';
-  ctx.fillRect(0, 0, canvas.width, 16);
+  ctx.fillRect(0, 0, canvas.width, 14);
 
-  // Header metadata
+  // Header metadata (compact to maximize cell writing area)
   ctx.fillStyle = '#0F172A';
-  ctx.font = 'bold 58px Inter, Arial, sans-serif';
+  ctx.font = 'bold 50px Inter, Arial, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(title || `HandWriter-inator — Plantilla ${rows}×${cols}`, TEMPLATE_GEOMETRY.marginX, 66);
+  ctx.fillText(title || `HandWriter-inator — Plantilla ${rows}×${cols}`, TEMPLATE_GEOMETRY.marginX, 46);
 
   ctx.fillStyle = '#475569';
-  ctx.font = '32px Inter, Arial, sans-serif';
+  ctx.font = '28px Inter, Arial, sans-serif';
   ctx.fillText(
-    'Escribe un trazo por casilla con tinta oscura (negro/azul) sobre las líneas guía cian.',
+    `Cuadrícula: ${rows} filas × ${cols} variantes por carácter  •  Escribe con tinta oscura sobre las líneas guía cian (se borran automáticamente).`,
     TEMPLATE_GEOMETRY.marginX,
-    144
-  );
-  ctx.fillText(
-    `Cuadrícula: ${rows} filas × ${cols} variantes por carácter  •  Las guías cian se borran automáticamente al subir la imagen.`,
-    TEMPLATE_GEOMETRY.marginX,
-    194
+    112
   );
 
   // Alignment corner markers (subtle dark L marks)
   ctx.strokeStyle = '#334155';
   ctx.lineWidth = 4;
-  const m = 48;
-  const pad = 42;
+  const m = 42;
+  const pad = 28;
   const corners: [number, number, number, number][] = [
     [pad, pad, 1, 1],
     [canvas.width - pad, pad, -1, 1],
@@ -217,7 +247,7 @@ export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvas
   ctx.textBaseline = 'bottom';
   for (let c = 0; c < cols; c++) {
     const cx = grid.gridX + c * grid.cellSize + grid.cellSize / 2;
-    ctx.fillText(`#${c + 1}`, cx, grid.gridY - 14);
+    ctx.fillText(`#${c + 1}`, cx, grid.gridY - 12);
   }
 
   // Rows: label cell + drawing cells
@@ -236,7 +266,7 @@ export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvas
 
     // Row label text
     ctx.fillStyle = '#0F172A';
-    const fontSize = Math.min(82, Math.max(32, Math.round(grid.cellSize * (label.length > 1 ? 0.34 : 0.46))));
+    const fontSize = Math.min(72, Math.max(28, Math.round(grid.cellSize * (label.length > 1 ? 0.34 : 0.44))));
     ctx.font = `bold ${fontSize}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -282,13 +312,13 @@ export function renderTemplateToCanvas(config: TemplateLayoutConfig): HTMLCanvas
 
   // Footer
   ctx.fillStyle = '#64748B';
-  ctx.font = '26px Inter, Arial, sans-serif';
+  ctx.font = '24px Inter, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.fillText(
-    'No recortes ni cambies la proporción del archivo al exportarlo desde tu tablet • Mantén la hoja en PNG',
+    'No recortes ni cambies la proporción del archivo al exportarlo desde tu tablet',
     canvas.width / 2,
-    canvas.height - 54
+    canvas.height - 32
   );
 
   return canvas;
@@ -317,10 +347,11 @@ export function downloadTemplatePng(config: TemplateLayoutConfig, filename?: str
 }
 
 export function downloadTemplatePdf(config: TemplateLayoutConfig, filename?: string): void {
+  const best = pickTemplateOrientation(config.rows, config.cols);
   const canvas = renderTemplateToCanvas(config);
   const title = config.title || `HandWriter-inator — Plantilla ${config.rows}×${config.cols}`;
   const pdf = new jsPDF({
-    orientation: 'portrait',
+    orientation: best.orientation,
     unit: 'pt',
     format: 'a4',
   });
@@ -403,8 +434,12 @@ export async function downloadAllTemplatesZip(
   ];
   zip.file('INSTRUCCIONES.txt', instructionsLines.join('\n'));
 
+  const firstOrientation = sheets[0]
+    ? pickTemplateOrientation(sheets[0].chars.length, safeCols).orientation
+    : 'portrait';
+
   const pdf = new jsPDF({
-    orientation: 'portrait',
+    orientation: firstOrientation,
     unit: 'pt',
     format: 'a4',
   });
@@ -418,12 +453,11 @@ export async function downloadAllTemplatesZip(
     title: `HandWriter-inator — Plantillas (${safeCols} variantes)`,
     subject: JSON.stringify(manifest),
   });
-  const pdfW = pdf.internal.pageSize.getWidth();
-  const pdfH = pdf.internal.pageSize.getHeight();
 
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
     onProgress?.({ current: i + 1, total: sheets.length, label: sheet.filename });
+    const best = pickTemplateOrientation(sheet.chars.length, safeCols);
     const canvas = renderTemplateToCanvas({
       rows: sheet.chars.length,
       cols: safeCols,
@@ -433,9 +467,11 @@ export async function downloadAllTemplatesZip(
     const blob = await canvasToBlob(canvas, 'image/png');
     zip.file(sheet.filename, blob);
 
-    if (i > 0) pdf.addPage('a4', 'portrait');
+    if (i > 0) pdf.addPage('a4', best.orientation);
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
     const pngData = canvas.toDataURL('image/png');
-    pdf.addImage(pngData, 'PNG', 0, 0, pdfW, pdfH, undefined, 'FAST');
+    pdf.addImage(pngData, 'PNG', 0, 0, pageW, pageH, undefined, 'FAST');
 
     // Yield briefly to keep UI responsive during high-res generation
     await new Promise((r) => window.setTimeout(r, 0));

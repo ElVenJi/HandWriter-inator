@@ -57,11 +57,14 @@ function getTintedCanvas(
   const ctx = canvas.getContext('2d', { willReadFrequently: sw < 0.98 });
   if (!ctx) return null;
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0);
 
   if (sw > 1.02) {
-    // Fast 8-angle radial dilation keeping original canvas size so baseline never shifts
-    const radius = (sw - 1) * 2.0;
+    // Scale dilation radius by intrinsic glyph height so 112px and 256px glyphs match visually
+    const resFactor = Math.max(1, img.naturalHeight / 112);
+    const radius = (sw - 1) * 2.0 * resFactor;
     const steps = 8;
     for (let i = 0; i < steps; i++) {
       const ang = (i / steps) * Math.PI * 2;
@@ -324,6 +327,8 @@ export function renderPageToCanvas(
   if (!ctx) return;
 
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.scale(renderScale, renderScale);
 
   drawPaperBackground(ctx, page.width, page.height, settings.paperStyle, settings);

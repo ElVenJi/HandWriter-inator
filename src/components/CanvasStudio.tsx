@@ -35,7 +35,7 @@ interface DrawCellProps {
   registerCanvas: (index: number, canvas: HTMLCanvasElement | null) => void;
 }
 
-const CELL_RES = 220;
+const CELL_RES = 320;
 
 const DrawCell: React.FC<DrawCellProps> = ({
   index,
@@ -224,7 +224,7 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
     for (let i = 0; i < slotCount; i++) {
       const canvas = canvasRefs.current[i];
       if (!canvas) continue;
-      const v = extractGlyphFromCanvas(canvas, 220, TEMPLATE_GEOMETRY.baselineRatio, 112, 16);
+      const v = extractGlyphFromCanvas(canvas, 220, TEMPLATE_GEOMETRY.baselineRatio, 240, 16);
       if (v) newVariants.push(v);
     }
 
@@ -378,7 +378,7 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
           indeterminate: true,
         });
         try {
-          const loaded = await loadPdfTemplatePages(file, 1750, (cur, total) => {
+          const loaded = await loadPdfTemplatePages(file, 2600, (cur, total) => {
             setProcessingState({
               label: `Renderizando PDF — página ${cur} de ${total}…`,
               current: cur,

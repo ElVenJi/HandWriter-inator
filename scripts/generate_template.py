@@ -24,10 +24,10 @@ from PIL import Image, ImageDraw, ImageFont
 # Geometría compartida con src/engine/templateCanvas.ts
 PAGE_WIDTH = 2480
 PAGE_HEIGHT = 3508
-MARGIN_X = 120
-HEADER_HEIGHT = 340
-FOOTER_HEIGHT = 150
-LABEL_COL_WIDTH = 180
+MARGIN_X = 56
+HEADER_HEIGHT = 228
+FOOTER_HEIGHT = 92
+LABEL_COL_WIDTH = 124
 BASELINE_RATIO = 0.72
 X_HEIGHT_RATIO = 0.36
 ASCENDER_RATIO = 0.14
@@ -68,18 +68,32 @@ def load_font(size: int, bold: bool = False, mono: bool = False) -> ImageFont.Fr
     return ImageFont.load_default()
 
 
-def compute_grid(rows: int, cols: int) -> Tuple[int, int, int, int, int, int]:
+def compute_grid(
+    rows: int,
+    cols: int,
+    page_w: int = PAGE_WIDTH,
+    page_h: int = PAGE_HEIGHT,
+) -> Tuple[int, int, int, int, int, int]:
     """Devuelve (grid_x, grid_y, cell_size, grid_w, grid_h, label_x)."""
-    avail_w = PAGE_WIDTH - MARGIN_X * 2 - LABEL_COL_WIDTH
-    avail_h = PAGE_HEIGHT - HEADER_HEIGHT - FOOTER_HEIGHT
+    avail_w = page_w - MARGIN_X * 2 - LABEL_COL_WIDTH
+    avail_h = page_h - HEADER_HEIGHT - FOOTER_HEIGHT
     cell_size = min(avail_w // max(1, cols), avail_h // max(1, rows))
     grid_w = cell_size * cols
     grid_h = cell_size * rows
     total_w = LABEL_COL_WIDTH + grid_w
-    label_x = (PAGE_WIDTH - total_w) // 2
+    label_x = (page_w - total_w) // 2
     grid_x = label_x + LABEL_COL_WIDTH
     grid_y = HEADER_HEIGHT + (avail_h - grid_h) // 2
     return grid_x, grid_y, cell_size, grid_w, grid_h, label_x
+
+
+def pick_orientation(rows: int, cols: int) -> Tuple[int, int, str]:
+    """Elige A4 retrato u horizontal según cuál deje casillas más grandes."""
+    p_cell = compute_grid(rows, cols, PAGE_WIDTH, PAGE_HEIGHT)[2]
+    l_cell = compute_grid(rows, cols, PAGE_HEIGHT, PAGE_WIDTH)[2]
+    if l_cell > p_cell:
+        return PAGE_HEIGHT, PAGE_WIDTH, "horizontal"
+    return PAGE_WIDTH, PAGE_HEIGHT, "retrato"
 
 
 def draw_dashed_hline(
@@ -105,49 +119,44 @@ def generate_template(
     row_labels: List[str],
     title: str,
 ) -> None:
-    img = Image.new("RGB", (PAGE_WIDTH, PAGE_HEIGHT), (255, 255, 255))
+    page_w, page_h, orient_label = pick_orientation(rows, cols)
+    img = Image.new("RGB", (page_w, page_h), (255, 255, 255))
     draw = ImageDraw.Draw(img)
 
     # Barra superior sobria
-    draw.rectangle([0, 0, PAGE_WIDTH, 16], fill=(30, 41, 59))
+    draw.rectangle([0, 0, page_w, 14], fill=(30, 41, 59))
 
-    # Encabezado
-    title_font = load_font(56, bold=True)
-    body_font = load_font(30)
-    col_font = load_font(26, bold=True, mono=True)
-    footer_font = load_font(26)
+    # Encabezado compacto para maximizar el área de escritura
+    title_font = load_font(50, bold=True)
+    body_font = load_font(28)
+    col_font = load_font(24, bold=True, mono=True)
+    footer_font = load_font(24)
 
-    draw.text((MARGIN_X, 66), title, fill=TEXT_DARK, font=title_font)
+    draw.text((MARGIN_X, 46), title, fill=TEXT_DARK, font=title_font)
     draw.text(
-        (MARGIN_X, 144),
-        "Escribe un trazo por casilla con tinta oscura (negro o azul) sobre las líneas guía cian.",
-        fill=TEXT_MUTED,
-        font=body_font,
-    )
-    draw.text(
-        (MARGIN_X, 192),
-        f"Cuadrícula: {rows} filas × {cols} variantes por carácter  •  Las guías cian se borran automáticamente al importar.",
+        (MARGIN_X, 112),
+        f"Cuadrícula: {rows} filas × {cols} variantes por carácter  •  Escribe con tinta oscura sobre las líneas guía cian (se borran automáticamente).",
         fill=TEXT_MUTED,
         font=body_font,
     )
 
     # Marcas de esquina para referencia visual
-    m, pad = 48, 42
+    m, pad = 42, 28
     corners = [
         (pad, pad, 1, 1),
-        (PAGE_WIDTH - pad, pad, -1, 1),
-        (pad, PAGE_HEIGHT - pad, 1, -1),
-        (PAGE_WIDTH - pad, PAGE_HEIGHT - pad, -1, -1),
+        (page_w - pad, pad, -1, 1),
+        (pad, page_h - pad, 1, -1),
+        (page_w - pad, page_h - pad, -1, -1),
     ]
     for cx, cy, dx, dy in corners:
         draw.line([(cx, cy + dy * m), (cx, cy), (cx + dx * m, cy)], fill=FRAME_COLOR, width=4)
 
-    grid_x, grid_y, cell_size, grid_w, grid_h, label_x = compute_grid(rows, cols)
+    grid_x, grid_y, cell_size, grid_w, grid_h, label_x = compute_grid(rows, cols, page_w, page_h)
 
     # Encabezados de columna (#1 .. #b)
     for c in range(cols):
         cx = grid_x + c * cell_size + cell_size // 2
-        draw.text((cx, grid_y - 26), f"#{c + 1}", fill=(100, 116, 139), font=col_font, anchor="ms")
+        draw.text((cx, grid_y - 16), f"#{c + 1}", fill=(100, 116, 139), font=col_font, anchor="ms")
 
     # Filas: etiqueta + celdas de escritura
     for r in range(rows):
@@ -156,7 +165,7 @@ def generate_template(
 
         # Columna de etiqueta
         draw.rectangle([label_x, y, label_x + LABEL_COL_WIDTH, y + cell_size], fill=LABEL_BG, outline=(148, 163, 184), width=3)
-        font_sz = min(82, max(34, int(cell_size * (0.34 if len(label) > 1 else 0.46))))
+        font_sz = min(72, max(28, int(cell_size * (0.34 if len(label) > 1 else 0.44))))
         lbl_font = load_font(font_sz, bold=True, mono=True)
         display_label = label if label else f"F{r + 1}"
         draw.text(
@@ -185,8 +194,8 @@ def generate_template(
 
     # Pie de página
     draw.text(
-        (PAGE_WIDTH // 2, PAGE_HEIGHT - 56),
-        "No recortes ni cambies la proporción del archivo al exportarlo desde tu tablet • Mantén la hoja en PNG",
+        (page_w // 2, page_h - 32),
+        "No recortes ni cambies la proporción del archivo al exportarlo desde tu tablet",
         fill=(100, 116, 139),
         font=footer_font,
         anchor="ms",
@@ -194,7 +203,7 @@ def generate_template(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(output_path, "PNG", dpi=(300, 300))
-    print(f"[OK] {output_path} ({rows}×{cols}, celda {cell_size}px)")
+    print(f"[OK] {output_path} ({rows}×{cols}, {orient_label}, celda {cell_size}px)")
 
 
 def generate_default_pack(out_dir: Path) -> None:

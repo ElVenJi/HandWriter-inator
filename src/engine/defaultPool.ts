@@ -404,11 +404,13 @@ function renderVariant(
   strokeWeight = 1.0
 ): GlyphVariant {
   const rng = createSeededRng(hashString(`hwi-default:${key}:${variantIndex}`));
-  const cellHeight = 112;
-  const padY = 8;
-  const padX = 12;
+  // High internal resolution (256px) so scaling fontSize up never pixelates
+  const cellHeight = 256;
+  const resScale = cellHeight / 112;
+  const padY = Math.round(8 * resScale);
+  const padX = Math.round(12 * resScale);
   const innerHeight = cellHeight - padY * 2;
-  const width = Math.max(28, Math.round(def.w * innerHeight + padX * 2));
+  const width = Math.max(64, Math.round(def.w * innerHeight + padX * 2));
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -426,7 +428,7 @@ function renderVariant(
   }
 
   const slant = (rng() - 0.45) * 0.14; // subtle natural forward/back lean
-  const strokeWidth = Math.max(1.1, (3.2 + (rng() - 0.5) * 0.9) * strokeWeight);
+  const strokeWidth = Math.max(2.2, (3.2 + (rng() - 0.5) * 0.9) * resScale * strokeWeight);
   const scaleXMod = 1 + (rng() - 0.5) * 0.08;
   const scaleYMod = 1 + (rng() - 0.5) * 0.06;
 

@@ -227,7 +227,7 @@ const App: React.FC = () => {
     setIsExporting(true);
     try {
       await preloadTokenImages(tokenizeResult.tokens);
-      await exportPagesToPdf(pages, settings, 'HandWriter-inator.pdf', 2);
+      await exportPagesToPdf(pages, settings, 'HandWriter-inator.pdf', 2.5);
       notify(`PDF exportado (${pages.length} ${pages.length === 1 ? 'página' : 'páginas'}).`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Error al exportar PDF.');

@@ -64,10 +64,10 @@ export function detectTemplateFrame(pageCanvas: HTMLCanvasElement): DetectedFram
   const ctx = pageCanvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
 
-  const yStart = Math.round(h * 0.09);
-  const yEnd = Math.round(h * 0.94);
-  const xStart = Math.round(w * 0.03);
-  const xEnd = Math.round(w * 0.97);
+  const yStart = Math.round(h * 0.06);
+  const yEnd = Math.round(h * 0.975);
+  const xStart = Math.round(w * 0.008);
+  const xEnd = Math.round(w * 0.992);
   const bandH = yEnd - yStart;
   const bandW = xEnd - xStart;
   if (bandH <= 20 || bandW <= 20) return null;
@@ -164,14 +164,26 @@ export function detectTemplateColsFromCanvas(
   const cellSize = frameH / rows;
   if (cellSize <= 8) return null;
 
-  const expectedLabelW = (TEMPLATE_GEOMETRY.labelColWidth / TEMPLATE_GEOMETRY.width) * pageCanvas.width;
-  const rawCols = (frameW - expectedLabelW) / cellSize;
-  const cols = Math.round(rawCols);
-  if (cols < 1 || cols > 20) return null;
+  const baseRefW =
+    pageCanvas.width >= pageCanvas.height ? TEMPLATE_GEOMETRY.height : TEMPLATE_GEOMETRY.width;
+  const candidateLabelWidths = [
+    (TEMPLATE_GEOMETRY.labelColWidth / baseRefW) * pageCanvas.width, // new compact layout (124)
+    (180 / baseRefW) * pageCanvas.width,                             // legacy layout (180)
+  ];
 
-  // Guard against false positives: cells must stay close to square (±12%)
-  if (Math.abs(rawCols / cols - 1) > 0.12) return null;
-  return cols;
+  let bestCols: number | null = null;
+  let bestErr = Infinity;
+  for (const labelW of candidateLabelWidths) {
+    const rawCols = (frameW - labelW) / cellSize;
+    const cols = Math.round(rawCols);
+    if (cols < 1 || cols > 20) continue;
+    const err = Math.abs(rawCols / cols - 1);
+    if (err <= 0.12 && err < bestErr) {
+      bestErr = err;
+      bestCols = cols;
+    }
+  }
+  return bestCols;
 }
 
 export interface SliceResult {
@@ -199,7 +211,7 @@ export function extractGlyphFromCanvas(
   source: HTMLCanvasElement,
   threshold = 195,
   baselineRatio = TEMPLATE_GEOMETRY.baselineRatio,
-  targetHeight = 112,
+  targetHeight = 240,
   minInkPixels = 4
 ): GlyphVariant | null {
   const w = source.width;
@@ -315,8 +327,9 @@ export function sliceTemplateCanvas(
 
   // Prefer the exact detected outer frame rectangle when consistent with (rows, cols)
   const frame = detectTemplateFrame(pageCanvas);
-  const expectedLabelW =
-    (TEMPLATE_GEOMETRY.labelColWidth / TEMPLATE_GEOMETRY.width) * pageCanvas.width;
+  const baseRefW =
+    pageCanvas.width >= pageCanvas.height ? TEMPLATE_GEOMETRY.height : TEMPLATE_GEOMETRY.width;
+  const expectedLabelW = (TEMPLATE_GEOMETRY.labelColWidth / baseRefW) * pageCanvas.width;
   if (frame) {
     const frameW = frame.right - frame.left;
     const frameH = frame.bottom - frame.top;
@@ -325,8 +338,8 @@ export function sliceTemplateCanvas(
     const derivedLabelW = frameW - derivedGridW;
     const aspectOk =
       cellFromH > 10 &&
-      derivedLabelW > expectedLabelW * 0.45 &&
-      derivedLabelW < expectedLabelW * 1.65;
+      derivedLabelW > expectedLabelW * 0.4 &&
+      derivedLabelW < expectedLabelW * 1.85;
     if (aspectOk) {
       cellSize = cellFromH;
       gridX = frame.right - derivedGridW;
@@ -376,7 +389,7 @@ export function sliceTemplateCanvas(
         cellCanvas,
         threshold,
         Math.max(0.4, Math.min(0.9, adjustedBaseline)),
-        112,
+        240,
         minInkPixels
       );
       if (variant) {
@@ -492,7 +505,7 @@ export async function isPdfFile(file: File): Promise<boolean> {
  */
 export async function loadPdfTemplatePages(
   file: File,
-  targetWidth = 1750,
+  targetLongSide = 2480,
   onProgress?: (current: number, total: number) => void
 ): Promise<LoadedPdfTemplate> {
   const arrayBuffer = await file.arrayBuffer();
@@ -516,10 +529,11 @@ export async function loadPdfTemplatePages(
     const baseViewport = page.getViewport({ scale: 1, rotation });
     const safeWidth = Math.max(1, baseViewport.width || 595);
     const safeHeight = Math.max(1, baseViewport.height || 842);
-    const rawScale = targetWidth / safeWidth;
-    const maxScaleByW = 2480 / safeWidth;
-    const maxScaleByH = 3508 / safeHeight;
-    const scale = Math.max(0.25, Math.min(rawScale, maxScaleByW, maxScaleByH));
+    const isLandscape = safeWidth > safeHeight;
+    const maxW = isLandscape ? 3508 : 2480;
+    const maxH = isLandscape ? 2480 : 3508;
+    const rawScale = targetLongSide / Math.max(safeWidth, safeHeight);
+    const scale = Math.max(0.25, Math.min(rawScale, maxW / safeWidth, maxH / safeHeight));
     const viewport = page.getViewport({ scale, rotation });
 
     const canvas = document.createElement('canvas');

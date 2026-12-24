@@ -46,8 +46,11 @@ def is_guide_color(r: int, g: int, b: int) -> bool:
 
 
 def compute_scaled_grid(rows: int, cols: int, width: int, height: int):
-    sx = width / PAGE_WIDTH
-    sy = height / PAGE_HEIGHT
+    is_landscape = width > height
+    ref_w = PAGE_HEIGHT if is_landscape else PAGE_WIDTH
+    ref_h = PAGE_WIDTH if is_landscape else PAGE_HEIGHT
+    sx = width / ref_w
+    sy = height / ref_h
     margin_x = round(MARGIN_X * sx)
     header_h = round(HEADER_HEIGHT * sy)
     footer_h = round(FOOTER_HEIGHT * sy)
@@ -65,7 +68,7 @@ def compute_scaled_grid(rows: int, cols: int, width: int, height: int):
     return grid_x, grid_y, cell_size
 
 
-def extract_cell(cell: Image.Image, threshold: int, baseline_ratio: float, target_h: int = 112, min_ink: int = 24):
+def extract_cell(cell: Image.Image, threshold: int, baseline_ratio: float, target_h: int = 240, min_ink: int = 4):
     rgba = cell.convert("RGBA")
     w, h = rgba.size
     src = rgba.load()
@@ -91,7 +94,7 @@ def extract_cell(cell: Image.Image, threshold: int, baseline_ratio: float, targe
                     if x > max_x:
                         max_x = x
 
-    if ink_count < min_ink or max_x <= min_x:
+    if ink_count < min_ink or max_x < min_x:
         return None
 
     pad_x = max(4, int(w * 0.05))
