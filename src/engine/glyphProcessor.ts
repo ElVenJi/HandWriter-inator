@@ -273,6 +273,28 @@ export function parseTemplatePdfManifest(rawSubject: unknown): TemplatePdfManife
 }
 
 /**
+ * Detects whether a File is a PDF by MIME type, filename extension,
+ * or checking its "%PDF-" magic bytes header.
+ */
+export async function isPdfFile(file: File): Promise<boolean> {
+  if (file.type === 'application/pdf') return true;
+  if (file.name.toLowerCase().endsWith('.pdf')) return true;
+  try {
+    const header = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+    return (
+      header.length >= 5 &&
+      header[0] === 0x25 && // %
+      header[1] === 0x50 && // P
+      header[2] === 0x44 && // D
+      header[3] === 0x46 && // F
+      header[4] === 0x2d    // -
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Loads a filled template PDF (1 or multiple pages) and renders each page
  * to an offscreen canvas with a white background for reliable ink extraction.
  */
@@ -281,7 +303,8 @@ export async function loadPdfTemplatePages(
   targetWidth = 1750
 ): Promise<LoadedPdfTemplate> {
   const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const data = new Uint8Array(arrayBuffer);
+  const pdf = await pdfjsLib.getDocument({ data }).promise;
 
   let manifest: TemplatePdfManifest | null = null;
   try {
@@ -295,15 +318,19 @@ export async function loadPdfTemplatePages(
   const pageCanvases: HTMLCanvasElement[] = [];
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const rawScale = targetWidth / Math.max(1, baseViewport.width);
-    const maxScale = 2480 / Math.max(1, baseViewport.width);
-    const scale = Math.max(0.5, Math.min(rawScale, maxScale));
-    const viewport = page.getViewport({ scale });
+    const rotation = page.rotate || 0;
+    const baseViewport = page.getViewport({ scale: 1, rotation });
+    const safeWidth = Math.max(1, baseViewport.width || 595);
+    const safeHeight = Math.max(1, baseViewport.height || 842);
+    const rawScale = targetWidth / safeWidth;
+    const maxScaleByW = 2480 / safeWidth;
+    const maxScaleByH = 3508 / safeHeight;
+    const scale = Math.max(0.25, Math.min(rawScale, maxScaleByW, maxScaleByH));
+    const viewport = page.getViewport({ scale, rotation });
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
       pageCanvases.push(canvas);

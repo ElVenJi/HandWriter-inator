@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Download,
   Eraser,
@@ -12,6 +13,7 @@ import { GlyphStore, GlyphVariant } from '../types/handwriting';
 import { DEFAULT_CHAR_GROUPS } from '../engine/defaultPool';
 import {
   extractGlyphFromCanvas,
+  isPdfFile,
   LoadedPdfTemplate,
   loadPdfTemplatePages,
   sliceLoadedPdfTemplate,
@@ -167,6 +169,8 @@ interface CanvasStudioProps {
   combinations: string[];
   missingChars: string[];
   initialSymbol: string | null;
+  pendingTemplateFile?: File | null;
+  onConsumePendingTemplateFile?: () => void;
   onSaveVariants: (symbol: string, variants: GlyphVariant[], mode: 'append' | 'replace') => Promise<void>;
   onBulkImport: (entries: GlyphStore) => Promise<void>;
   onNotify: (msg: string) => void;
@@ -177,6 +181,8 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
   combinations,
   missingChars,
   initialSymbol,
+  pendingTemplateFile = null,
+  onConsumePendingTemplateFile,
   onSaveVariants,
   onBulkImport,
   onNotify,
@@ -241,6 +247,7 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
   const [uploadedImg, setUploadedImg] = useState<HTMLImageElement | null>(null);
   const [uploadedPdf, setUploadedPdf] = useState<LoadedPdfTemplate | null>(null);
   const [isLoadingPdf, setIsLoadingPdf] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [pdfMetaSummary, setPdfMetaSummary] = useState<{
     fileName: string;
     numPages: number;
@@ -293,51 +300,70 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
     setSlicePreview(result);
   }, [uploadedImg, uploadedPdf, tplRows, tplCols, parsedRowLabels, combinations, threshold]);
 
+  const processTemplateFile = React.useCallback(
+    async (file: File) => {
+      setUploadError(null);
+      const isPdf = await isPdfFile(file);
+      if (isPdf) {
+        setIsLoadingPdf(true);
+        setUploadedImg(null);
+        try {
+          const loaded = await loadPdfTemplatePages(file);
+          setUploadedPdf(loaded);
+          if (loaded.manifest) {
+            setTplCols(loaded.manifest.cols);
+            onNotify(
+              `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}, formato detectado automáticamente).`
+            );
+          } else {
+            onNotify(
+              `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}). Revisa las casillas detectadas.`
+            );
+          }
+        } catch (err) {
+          setUploadedPdf(null);
+          const msg =
+            err instanceof Error
+              ? `No se pudo leer el PDF "${file.name}": ${err.message}`
+              : `No se pudo leer el PDF "${file.name}".`;
+          setUploadError(msg);
+          onNotify(msg);
+        } finally {
+          setIsLoadingPdf(false);
+        }
+        return;
+      }
+
+      setUploadedPdf(null);
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        setUploadedImg(img);
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = () => {
+        const msg = `No se pudo cargar "${file.name}". Usa un archivo PDF, PNG, JPG o WEBP válido.`;
+        setUploadError(msg);
+        onNotify(msg);
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    },
+    [onNotify]
+  );
+
+  useEffect(() => {
+    if (!pendingTemplateFile) return;
+    setSubMode('template');
+    void processTemplateFile(pendingTemplateFile);
+    onConsumePendingTemplateFile?.();
+  }, [pendingTemplateFile, onConsumePendingTemplateFile, processTemplateFile]);
+
   const handleUploadTemplate = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
-
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    if (isPdf) {
-      setIsLoadingPdf(true);
-      setUploadedImg(null);
-      try {
-        const loaded = await loadPdfTemplatePages(file);
-        setUploadedPdf(loaded);
-        if (loaded.manifest) {
-          setTplCols(loaded.manifest.cols);
-          onNotify(
-            `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}, formato detectado automáticamente).`
-          );
-        } else {
-          onNotify(
-            `PDF "${file.name}" cargado (${loaded.numPages} ${loaded.numPages === 1 ? 'pág.' : 'págs.'}). Revisa las casillas detectadas.`
-          );
-        }
-      } catch (err) {
-        setUploadedPdf(null);
-        onNotify(
-          err instanceof Error ? `No se pudo leer el PDF: ${err.message}` : 'No se pudo leer el PDF.'
-        );
-      } finally {
-        setIsLoadingPdf(false);
-      }
-      return;
-    }
-
-    setUploadedPdf(null);
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      setUploadedImg(img);
-      URL.revokeObjectURL(url);
-    };
-    img.onerror = () => {
-      onNotify('No se pudo cargar la imagen. Usa un archivo PNG, JPG o PDF válido.');
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+    await processTemplateFile(file);
   };
 
   const handleConfirmTemplateImport = async () => {
@@ -682,7 +708,7 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                 <input
                   ref={tplFileRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
                   style={{ display: 'none' }}
                   onChange={handleUploadTemplate}
                 />
@@ -695,6 +721,37 @@ export const CanvasStudio: React.FC<CanvasStudioProps> = ({
                   {isLoadingPdf ? 'Leyendo PDF…' : 'Subir plantilla (PNG / PDF)'}
                 </button>
               </div>
+
+              {uploadError && (
+                <div
+                  role="alert"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: 'var(--danger-soft)',
+                    border: '1px solid rgba(185, 28, 28, 0.3)',
+                    color: 'var(--danger)',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <span>{uploadError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setUploadError(null)}
+                    style={{ padding: '2px 8px', fontSize: 11 }}
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              )}
             </div>
 
             {slicePreview && (

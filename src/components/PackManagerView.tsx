@@ -11,6 +11,7 @@ interface PackManagerViewProps {
   settings: RenderSettings;
   onChangeSettings: (patch: Partial<RenderSettings>) => void;
   onDrawSymbol: (symbol: string) => void;
+  onUploadTemplateFile: (file: File) => void;
   onDeleteSymbol: (symbol: string) => Promise<void>;
   onClearAll: () => Promise<void>;
   onImportPack: (glyphs: GlyphStore, combinations: string[]) => Promise<void>;
@@ -24,6 +25,7 @@ export const PackManagerView: React.FC<PackManagerViewProps> = ({
   settings,
   onChangeSettings,
   onDrawSymbol,
+  onUploadTemplateFile,
   onDeleteSymbol,
   onClearAll,
   onImportPack,
@@ -34,6 +36,7 @@ export const PackManagerView: React.FC<PackManagerViewProps> = ({
   const [includeCombosInZip, setIncludeCombosInZip] = useState(true);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const tplUploadRef = useRef<HTMLInputElement | null>(null);
 
   const totalZipSheets =
     TEMPLATE_PRESETS.length +
@@ -202,6 +205,25 @@ export const PackManagerView: React.FC<PackManagerViewProps> = ({
             >
               <Download size={14} />
               {zipProgress ?? `Descargar ZIP (${totalZipSheets} hojas)`}
+            </button>
+
+            <input
+              ref={tplUploadRef}
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) onUploadTemplateFile(file);
+              }}
+            />
+            <button
+              className="btn"
+              onClick={() => tplUploadRef.current?.click()}
+            >
+              <Upload size={14} />
+              Subir plantilla rellena (PDF / PNG)
             </button>
           </div>
         </div>

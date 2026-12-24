@@ -43,6 +43,7 @@ const App: React.FC = () => {
   const [userGlyphs, setUserGlyphs] = useState<GlyphStore>({});
   const [combinations, setCombinations] = useState<string[]>(DEFAULT_COMBINATIONS);
   const [canvasInitialSymbol, setCanvasInitialSymbol] = useState<string | null>(null);
+  const [pendingTemplateFile, setPendingTemplateFile] = useState<File | null>(null);
   const [imageVersion, setImageVersion] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -200,6 +201,15 @@ const App: React.FC = () => {
     setActiveView('canvas');
   }, []);
 
+  const handleUploadTemplateFromPack = useCallback((file: File) => {
+    setPendingTemplateFile(file);
+    setActiveView('canvas');
+  }, []);
+
+  const handleConsumePendingTemplateFile = useCallback(() => {
+    setPendingTemplateFile(null);
+  }, []);
+
   const handleDrawMissing = useCallback((chars: string[]) => {
     if (chars.length > 0) {
       setCanvasInitialSymbol(chars[0]);
@@ -263,6 +273,8 @@ const App: React.FC = () => {
             combinations={combinations}
             missingChars={tokenizeResult.missingChars}
             initialSymbol={canvasInitialSymbol}
+            pendingTemplateFile={pendingTemplateFile}
+            onConsumePendingTemplateFile={handleConsumePendingTemplateFile}
             onSaveVariants={handleSaveVariants}
             onBulkImport={handleBulkImport}
             onNotify={notify}
@@ -291,6 +303,7 @@ const App: React.FC = () => {
             settings={settings}
             onChangeSettings={handleChangeSettings}
             onDrawSymbol={handleDrawSymbol}
+            onUploadTemplateFile={handleUploadTemplateFromPack}
             onDeleteSymbol={handleDeleteSymbol}
             onClearAll={handleClearAll}
             onImportPack={handleImportPack}
